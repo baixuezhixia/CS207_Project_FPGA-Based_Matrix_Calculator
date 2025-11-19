@@ -13,7 +13,7 @@ A hardware-accelerated matrix calculator implemented on FPGA, supporting matrix 
 - **Pipeline Architecture**: Optimized for throughput with multi-stage pipeline
 
 ## Architecture
-
+#?
 ### System Overview
 ```
 ┌─────────────────────────────────────────────────────────────┐
