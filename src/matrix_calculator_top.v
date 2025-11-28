@@ -4,6 +4,13 @@
 * Coordinates memory, controller, arithmetic units, and UART interface
 *******************************************************************************/
 
+// 系统开机后进入主菜单供用户选择具体功能：1. 矩阵输入及存储，2. 矩阵生成及存储，3. 矩阵
+// 展示，4. 矩阵运算。每种模式结束后可以选择继续停留在该模式下，也可以选择返回到主菜单。
+// memory 要逐元素写入，在memory内部设置一个指针 用来指向当前写入的位置 以便实现覆盖功能
+// 对于计算功能 这里不对memory写出提出太高要求 根据提供地址逐位输出
+
+// Memory最好设计的简单一点 然后上边有控制数据流动的板块作为大脑
+
 module matrix_calculator_top #(
     parameter DATA_WIDTH = 32,
     parameter MAX_MATRIX_SIZE = 32,
