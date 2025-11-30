@@ -60,22 +60,30 @@ class SerialInterface:
         ports = serial.tools.list_ports.comports()
         return [port.device for port in ports]
 
-    def connect(self, port: str) -> bool:
-        """Connect to serial port"""
+    def connect(self, port: str, baudrate: int = None, bytesize: int = None, parity: str = None, stopbits: float = None) -> bool:
+        """Connect to serial port with custom parameters"""
         try:
+            # 连接前如已打开则先关闭
+            if self.serial_port and self.serial_port.is_open:
+                self.serial_port.close()
+            # 打印调试信息
+            logger.info(f"Trying to open port={port}, baudrate={baudrate}, bytesize={bytesize}, parity={parity}, stopbits={stopbits}")
             self.serial_port = serial.Serial(
                 port=port,
-                baudrate=self.BAUD_RATE,
-                bytesize=self.BYTESIZE,
-                parity=self.PARITY,
-                stopbits=self.STOPBITS,
+                baudrate=baudrate if baudrate else self.BAUD_RATE,
+                bytesize=bytesize if bytesize else self.BYTESIZE,
+                parity=parity if parity else self.PARITY,
+                stopbits=stopbits if stopbits else self.STOPBITS,
                 timeout=self.TIMEOUT
             )
             self.connected = True
-            logger.info(f"Connected to {port} at {self.BAUD_RATE} baud")
+            logger.info(f"Connected to {port} at {baudrate if baudrate else self.BAUD_RATE} baud")
             return True
         except Exception as e:
             logger.error(f"Failed to connect to {port}: {e}")
+            self.connected = False
+            self.serial_port = None
+            self.last_exception = str(e)  # 记录异常信息
             return False
 
     def disconnect(self):
@@ -419,14 +427,42 @@ class MainWindow(tk.Tk):
 
         ttk.Label(conn_frame, text="Port:").grid(row=0, column=0, sticky='w')
         self.port_var = tk.StringVar()
-        self.port_combo = ttk.Combobox(conn_frame, textvariable=self.port_var, width=15)
+        self.port_combo = ttk.Combobox(conn_frame, textvariable=self.port_var, width=15, state="readonly")
         self.port_combo.grid(row=0, column=1, padx=5)
 
+        # 新增波特率选择
+        ttk.Label(conn_frame, text="Baud:").grid(row=1, column=0, sticky='w')
+        self.baud_var = tk.StringVar(value="115200")
+        self.baud_combo = ttk.Combobox(conn_frame, textvariable=self.baud_var, width=10,
+                                       values=["9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"])
+        self.baud_combo.grid(row=1, column=1, padx=5)
+
+        # 新增数据位选择
+        ttk.Label(conn_frame, text="Data Bits:").grid(row=2, column=0, sticky='w')
+        self.bytesize_var = tk.StringVar(value="8")
+        self.bytesize_combo = ttk.Combobox(conn_frame, textvariable=self.bytesize_var, width=10,
+                                           values=["5", "6", "7", "8"])
+        self.bytesize_combo.grid(row=2, column=1, padx=5)
+
+        # 新增校验位选择
+        ttk.Label(conn_frame, text="Parity:").grid(row=3, column=0, sticky='w')
+        self.parity_var = tk.StringVar(value="N")
+        self.parity_combo = ttk.Combobox(conn_frame, textvariable=self.parity_var, width=10,
+                                         values=["N", "E", "O", "M", "S"])
+        self.parity_combo.grid(row=3, column=1, padx=5)
+
+        # 新增停止位选择
+        ttk.Label(conn_frame, text="Stop Bits:").grid(row=4, column=0, sticky='w')
+        self.stopbits_var = tk.StringVar(value="1")
+        self.stopbits_combo = ttk.Combobox(conn_frame, textvariable=self.stopbits_var, width=10,
+                                           values=["1", "1.5", "2"])
+        self.stopbits_combo.grid(row=4, column=1, padx=5)
+
         self.connect_btn = ttk.Button(conn_frame, text="Connect", command=self.toggle_connection)
-        self.connect_btn.grid(row=0, column=2, padx=5)
+        self.connect_btn.grid(row=0, column=2, padx=5, rowspan=2, sticky='ns')
 
         self.refresh_btn = ttk.Button(conn_frame, text="Refresh", command=self.update_serial_ports, width=8)
-        self.refresh_btn.grid(row=0, column=3, padx=5)
+        self.refresh_btn.grid(row=0, column=3, padx=5, rowspan=2, sticky='ns')
 
         # Status frame
         status_frame = ttk.LabelFrame(left_panel, text="Status", padding=10)
@@ -490,8 +526,11 @@ class MainWindow(tk.Tk):
         """Update available serial ports list"""
         ports = self.serial_interface.get_available_ports()
         self.port_combo['values'] = ports
-        if ports and not self.port_var.get():
+        logger.info(f"Available serial ports: {ports}")
+        if ports:
             self.port_var.set(ports[0])
+        else:
+            self.port_var.set("")
 
     def toggle_connection(self):
         """Toggle serial connection"""
@@ -503,18 +542,48 @@ class MainWindow(tk.Tk):
     def connect(self):
         """Connect to serial port"""
         port = self.port_var.get()
+        ports = self.serial_interface.get_available_ports()
         if not port:
             messagebox.showwarning("No Port", "Please select a serial port")
             return
+        if port not in ports:
+            messagebox.showerror("Port Error", f"Port '{port}' is not available.\nAvailable ports: {ports}")
+            return
 
-        if self.serial_interface.connect(port):
+        # 读取用户选择的串口参数
+        baudrate = int(self.baud_var.get())
+        bytesize_map = {"5": serial.FIVEBITS, "6": serial.SIXBITS, "7": serial.SEVENBITS, "8": serial.EIGHTBITS}
+        bytesize = bytesize_map.get(self.bytesize_var.get(), serial.EIGHTBITS)
+        parity_map = {"N": serial.PARITY_NONE, "E": serial.PARITY_EVEN, "O": serial.PARITY_ODD, "M": serial.PARITY_MARK, "S": serial.PARITY_SPACE}
+        parity = parity_map.get(self.parity_var.get(), serial.PARITY_NONE)
+        stopbits_map = {"1": serial.STOPBITS_ONE, "1.5": serial.STOPBITS_ONE_POINT_FIVE, "2": serial.STOPBITS_TWO}
+        stopbits = stopbits_map.get(self.stopbits_var.get(), serial.STOPBITS_ONE)
+
+        # 检查参数类型
+        if not isinstance(bytesize, int):
+            messagebox.showerror("Parameter Error", "Invalid data bits setting")
+            return
+        if not isinstance(parity, str):
+            messagebox.showerror("Parameter Error", "Invalid parity setting")
+            return
+        if not isinstance(stopbits, float) and not isinstance(stopbits, int):
+            messagebox.showerror("Parameter Error", "Invalid stop bits setting")
+            return
+
+        if self.serial_interface.connect(port, baudrate, bytesize, parity, stopbits):
             self.connect_btn.config(text="Disconnect")
             self.status_label.config(text="Connected", foreground="green")
             self.port_combo.config(state='disabled')
             self.refresh_btn.config(state='disabled')
-            self.log_message(f"Connected to {port}")
+            self.baud_combo.config(state='disabled')
+            self.bytesize_combo.config(state='disabled')
+            self.parity_combo.config(state='disabled')
+            self.stopbits_combo.config(state='disabled')
+            self.log_message(f"Connected to {port} ({baudrate},{self.bytesize_var.get()},{self.parity_var.get()},{self.stopbits_var.get()})")
         else:
-            messagebox.showerror("Connection Failed", f"Failed to connect to {port}")
+            # 显示详细异常信息
+            err_msg = getattr(self.serial_interface, "last_exception", "Unknown error")
+            messagebox.showerror("Connection Failed", f"Failed to connect to {port}\n\n{err_msg}")
 
     def disconnect(self):
         """Disconnect from serial port"""
@@ -523,6 +592,10 @@ class MainWindow(tk.Tk):
         self.status_label.config(text="Disconnected", foreground="red")
         self.port_combo.config(state='normal')
         self.refresh_btn.config(state='normal')
+        self.baud_combo.config(state='normal')
+        self.bytesize_combo.config(state='normal')
+        self.parity_combo.config(state='normal')
+        self.stopbits_combo.config(state='normal')
         self.log_message("Disconnected")
 
     def send_matrix(self, matrix_id: int):
