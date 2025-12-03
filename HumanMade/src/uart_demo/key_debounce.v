@@ -1,33 +1,63 @@
-`timescale 1ns / 1ps
-module key_debounce(
-    input  wire clk,
-    input  wire rst_n,
-    input  wire key_in,
-    output wire key_pulse // 按下那一瞬间产生一个高电平脉冲
-);
-    reg [19:0] cnt;
-    reg key_reg;
-    reg key_reg_d;
+// key debounce module
 
-    always @(posedge clk or negedge rst_n) begin
-        if(!rst_n) begin
-            cnt <= 0;
-            key_reg <= 1; // 假设按键平时是高电平
-        end else begin
-            if(key_reg != key_in) begin
-                if(cnt < 20'd1_000_000) cnt <= cnt + 1; // 10ms 消抖
-                else begin
-                    cnt <= 0;
-                    key_reg <= key_in;
-                end
-            end else begin
-                cnt <= 0;
-            end
+module key_debounce(
+    clk,
+    rst_n,
+    key_input,
+    key_filter
+);
+
+    input clk;
+    input rst_n;
+    input key_input;
+    output key_filter;
+
+    parameter DELAY_TIME = 20'd1000000;  // delay time, default setting is 20ms for 50MHz clk
+    parameter DEFAULT_OUTPUT = 1'b1;  // module output just after reset
+
+    wire clk;  // clock
+    wire rst_n;  // reset signal, active low
+    wire key_input;  // raw key input
+    reg key_filter;  // filtered key input
+
+    reg key_d0;  // delayed key signal
+    reg key_d1;
+    reg [19:0] cnt;
+
+    // sampling key input
+    always @(negedge rst_n or posedge clk) begin
+        if (~rst_n) begin
+            key_d0 <= 1'b0;
+            key_d1 <= 1'b1;
+        end
+        else begin
+            key_d0 <= key_input;
+            key_d1 <= key_d0;
         end
     end
 
-    always @(posedge clk) key_reg_d <= key_reg;
-    
-    // 如果按键按下是变低电平 (High -> Low)，检测下降沿
-    assign key_pulse = (~key_reg) & key_reg_d; 
+    // key input delaying
+    always @(negedge rst_n or posedge clk) begin
+        if (~rst_n)
+            cnt <= 20'b0;
+        else if (key_d0 != key_d1)
+            cnt <= 20'b0;
+        else begin
+            if (cnt < DELAY_TIME)
+                cnt <= cnt + 1'b1;
+            else
+                cnt <= cnt;
+        end
+    end
+
+    // output filtered key signal
+    always @(negedge rst_n or posedge clk) begin
+        if (~rst_n)
+            key_filter <= DEFAULT_OUTPUT;
+        else if (cnt == DELAY_TIME - 1'b1)
+            key_filter <= key_d1;
+        else
+            key_filter <= key_filter;
+    end
+
 endmodule
