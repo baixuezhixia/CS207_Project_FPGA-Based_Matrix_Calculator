@@ -1,183 +1,276 @@
 module CircuitFSM(
-    input wire clk,                      // 系统时钟（必须）
-    input wire rst_n,                    // 复位（必须）
-    input wire [1:0] func_sw,            // 功能选择拨码（00=输入/01=生成/10=展示/11=运算）
-    input wire confirm_btn,              // 确认按键（无消抖，按下触发）
-    input wire [3:0] op_type_sw,         // 运算类型选择拨码（0=转置/1=加法/2=标量乘/3=矩阵乘/4=卷积）
-    output reg error_led,                // 错误LED（高电平亮）
-    output reg [7:0] seg_data,           // 数码管段选，高电平有效
-    output reg [7:0] seg_cs              // 数码管位选
+    input wire clk,                      // 系统时钟
+    input wire rst,                    // 系统复位 (Active High)
+    input wire [1:0] func_sw,            // 功能选择拨码
+    input wire confirm_btn,              // 确认按键 (Active High)
+    input wire [2:0] op_type_sw,         // 运算类型选择拨码
+
+    output reg error_led,                // 错误LED
+    output reg [7:0] seg_data,           // 数码管段选 (位序: [a b c d e f g dp])
+    output reg [7:0] seg_cs              // 数码管位选 (Active High 选中)
 );
+//s0-s4按下是1，s5s6按下是0
+// -------------------------- ״̬���� --------------------------
+parameter   IDLE        = 4'd0,
+            MENU        = 4'd1,
+            MATRIX_INPUT = 4'd2,
+            MATRIX_GEN  = 4'd3,
+            MATRIX_SHOW = 4'd4,
+            OP_SELECT   = 4'd5,
+            OPRAND_SELECT = 4'd6,
+            CALC        = 4'd7,
+            ERROR_STATE = 4'd8,
+            FINISH      = 4'd9;
+
+                  
+parameter FUNC_INPUT = 2'b00,
+          FUNC_GEN   = 2'b01,
+          FUNC_SHOW  = 2'b10,
+          FUNC_CALC  = 2'b11;            
 
 
+parameter   OP_TRANSPOSE = 3'd0,
+            OP_ADD       = 3'd1,
+            OP_SCALAR_MUL= 3'd2,
+            OP_MATRIX_MUL= 3'd3,
+            OP_CONV      = 3'd4;
+
+// -------------------------- 7段数码管字符编码 (共阳极: 0=亮, 1=灭, 位序: [a b c d e f g dp]) --------------------------
+// 官方数字编码
+parameter NUM_0 = 8'b1111_1100; 
+parameter NUM_1 = 8'b0110_0000; 
+parameter NUM_2 = 8'b1101_1010; 
+parameter NUM_3 = 8'b1111_0010; 
+parameter NUM_4 = 8'b0110_0110; 
 
 
-// 按键按下信号（消抖后：低电平=按下，与原逻辑一致）
-//wire btn_press = !confirm_btn; // 简单消抖处理，实际应用中建议使用更完善的消抖模块
+// FSM 状态字符
+parameter CHAR_t    = 8'b0001_1110;  // t (只亮 d, e, f, g)
+parameter CHAR_A    = 8'b1110_1110;  // A (只亮 a,b,c,e,f,g)
+parameter CHAR_B    = 8'b0011_1110;  // b (只亮 c,d,e,f,g)
+parameter CHAR_C    = 8'b1001_1100;  // C (只亮 a,d,e,f)
+parameter CHAR_J    = 8'b0111_1000;  // J (只亮 b,c,d,e)
+parameter CHAR_E    = 8'b1001_1110;  // E (只亮 a,d,e,f,g)
 
+parameter CHAR_NULL = 8'b0000_0000;  // 全灭(所有段都为 '0')
 
-
-// -------------------------- 状态定义 --------------------------
-parameter   IDLE        = 4'd0,    // 空闲状态（复位后过渡态）
-            MENU        = 4'd1,    // 主菜单（用户选功能）
-            MATRIX_INPUT = 4'd2,    // 矩阵输入（UART接收数据写入存储）
-            MATRIX_GEN  = 4'd3,    // 矩阵生成（自动生成数据写入存储）
-            MATRIX_SHOW = 4'd4,    // 矩阵展示（读取存储数据通过UART输出）
-            OP_SELECT   = 4'd5,    // 运算类型选择（选加/乘/转置等）
-            OPRAND_SELECT = 4'd6,  // 运算数选择（选参与运算的矩阵/标量）
-            CALC        = 4'd7,    // 运算执行（等待运算单元完成）
-            ERROR_STATE = 4'd8,    // 错误状态（出现错误时跳转）
-            FINISH      = 4'd9;    // 运算完成（提示结果，等待返回菜单）
-
-
-//功能选择                      
-parameter FUNC_INPUT = 2'b00, // 矩阵输入
-          FUNC_GEN   = 2'b01, // 矩阵生成
-          FUNC_SHOW  = 2'b10, // 矩阵展示
-          FUNC_CALC    = 2'b11; // 矩阵运算            
-//矩阵运算类型
-parameter   OP_TRANSPOSE = 4'd0,    // 矩阵转置（T）
-            OP_ADD       = 4'd1,    // 矩阵加法（A）
-            OP_SCALAR_MUL= 4'd2,    // 标量乘法（B）
-            OP_MATRIX_MUL= 4'd3,    // 矩阵乘法（C）
-            OP_CONV      = 4'd4;    // 卷积（J）
-
-
-
-
-// -------------------------- 7段数码管字符编码--------------------------            
-parameter CHAR_t = 8'b00011110,  // 转置（t）
-          CHAR_A = 8'b11101110,  // 加法（A）
-          CHAR_B = 8'b11111110,  // 标量乘法（B）
-          CHAR_C = 8'b10011100,  // 矩阵乘法（C）
-          CHAR_J = 8'b01110000,  // 卷积（J）
-          CHAR_NULL = 8'b00000000; // 熄灭
-parameter NUM_0 = 8'b11111100, NUM_1 = 8'b01100000, NUM_2 = 8'b11011010,
-          NUM_3 = 8'b11110010, NUM_4 = 8'b01100110, NUM_5 = 8'b10110110,
-          NUM_6 = 8'b10111110, NUM_7 = 8'b11100000, NUM_8 = 8'b11111110,
-          NUM_9 = 8'b11110110;          
-
-
-// 状态寄存器
+// ״̬�Ĵ���
 reg [3:0] state;
 reg [3:0] next_state;
+reg op_select_stage; //1位标记OP_SELECT阶段：0-第一阶段，显示“4”；1-第二阶段，显示运算类型的字符
+reg [2:0] op_type_buffer; // 缓存运算类型选择拨码的值,避免数码管反复更新运算类型的字符
 
 
+// 按键消抖和脉冲生成相关
+reg [19:0] debounce_counter; // 10ms消抖周期：1,000,000个时钟周期
+reg btn_prev;
+reg btn_press;       // 单周期脉冲信号 (指示按键稳定按下)
+reg btn_released;    // 按键释放标志 
 
-
-
-// 状态转移时序逻辑
-always @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-        state <= IDLE;
-       
+// -------------------------- 按键消抖与脉冲生成逻辑 (低电平按下) --------------------------
+always @(posedge clk or posedge rst) begin
+    if (rst == 1'b1) begin
+        debounce_counter <= 20'd0;
+        btn_prev <= 1'b0;         // 按下为1，松开默认0
+        btn_press <= 1'b0;
+        btn_released <= 1'b1;
     end else begin
-        state <= next_state;
+        // 记录前一个周期的按键状态
+        btn_prev <= confirm_btn;
+
+        // A. 计数器逻辑 (低电平按下时计数)
+        if (confirm_btn == 1'b0) begin // 未按下 (1) 时，计数器清零
+            debounce_counter <= 20'd0;
+        end else if (debounce_counter == 20'd1000000) begin // 计数到最大值，保持
+            debounce_counter <= debounce_counter;
+        end else begin // 按下 (1) 时，计数器递增
+            debounce_counter <= debounce_counter + 1'b1;
+        end
+
+        // B. 单周期脉冲生成 (在计数器达到 CNT_MAX - 1 时产生脉冲)
+        if (debounce_counter == 20'd999999) begin 
+            btn_press <= 1'b1;
+        end else begin
+            btn_press <= 1'b0;
+        end
+
+        // C. 按键释放标志 (确保 FSM 只响应一次按下)
+        // 稳定释放：当按键为低电平 (0) 且没有按下脉冲时，设置为释放状态
+        if (confirm_btn == 1'b0 && btn_press == 1'b0) begin
+            btn_released <= 1'b1; 
+        end else if (btn_press) begin 
+            btn_released <= 1'b0; // 脉冲产生时，清除释放标志
+        end
     end
 end
-
-
-
-
-// 输出信号时序逻辑
-always @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-        error_led <= 1'b0;
-        seg_data <= CHAR_NULL;
-        seg_cs <= 8'b00000001;
+// -------------------------- OP_SELECT阶段标记时序逻辑 --------------------------
+always @(posedge clk or posedge rst) begin
+    if (rst == 1'b1) begin
+        op_select_stage <= 1'b0; // 复位后默认第一阶段
+        op_type_buffer <= 3'd0;
     end else begin
-        // 默认值
-        seg_cs <= 8'b00000001;//默认选择第0位数码管
-        error_led <= 1'b0;
-          case (state)
-            MENU: seg_data <= NUM_1;          // 菜单：显示"1"
-            MATRIX_INPUT: seg_data <= NUM_2;  // 输入：显示"2"
-            MATRIX_GEN: seg_data <= NUM_3;    // 生成：显示"3"
-            MATRIX_SHOW: seg_data <= NUM_4;   // 展示：显示"4"
-            OP_SELECT: begin                  // 运算选择：显示对应字符
-                case (op_type_sw)
-                    OP_TRANSPOSE: seg_data <= CHAR_t;
-                    OP_ADD:       seg_data <= CHAR_A;
-                    OP_SCALAR_MUL:seg_data <= CHAR_B;
-                    OP_MATRIX_MUL:seg_data <= CHAR_C;
-                    OP_CONV:      seg_data <= CHAR_J;
-                    default:      seg_data <= CHAR_NULL;
-                endcase
+        case (state)
+            MENU: begin
+                // 从MENU进入OP_SELECT前，重置为第一阶段
+                op_select_stage <= 1'b0;
+                op_type_buffer <= 3'd0; 
             end
-            OPRAND_SELECT: begin
-               
+            OP_SELECT: begin
+                // 第一阶段按下确认键，进入第二阶段
+                if (btn_press && op_select_stage == 1'b0) begin
+                    op_select_stage <= 1'b1;
+                    op_type_buffer <= op_type_sw; // 首次确认：存入当前拨码值
+                end
+                else if (btn_press && op_select_stage == 1'b1) begin
+                    op_type_buffer <= op_type_sw; // 再次确认：更新为最新拨码值
+                end
             end
-            CALC: begin
-                // 运算完成信号处理
-                
-            end
-            ERROR_STATE: begin
-                error_led <= 1'b1;  // 点亮错误LED
-                seg_data <= CHAR_NULL; // 显示错误（全亮）
-            end
-            IDLE:seg_data <= CHAR_NULL; // 空闲状态显示熄灭
             default: begin
-                seg_data <= CHAR_NULL; // 其他状态显示熄灭
+                // 离开OP_SELECT状态，重置为第一阶段
+                op_select_stage <= 1'b0;
+                op_type_buffer <= 3'd0;
             end
         endcase
     end
 end
+// -------------------------- FSM 状态转移时序逻辑 (低电平复位) --------------------------
+always @(posedge clk or posedge rst) begin
+    //复位按钮高电平有效（按下为高电平）
+    if (rst ==1'b1) begin
+        state <= IDLE;
+    end else begin
+        state <= next_state;
+    end
+end
+// -------------------------- 数码管位选逻辑 (锁定 G2 位) (低电平复位) --------------------------
+always @(posedge clk or posedge rst) begin
+    if (rst == 1'b1) begin
+        seg_cs <= 8'b00000001;  // 选中 seg_cs[0]
+    end else begin
+        seg_cs <= 8'b00000001;
+    end
+end
 
-// 状态转移组合逻辑
+// -------------------------- 输出信号时序逻辑  --------------------------
+always @(posedge clk or posedge rst) begin
+    if (rst==1'b1) begin
+        error_led <= 1'b0;
+        seg_data <= CHAR_NULL;
+    end else begin
+        error_led <= 1'b0;  
+        
+        case (state)
+            IDLE: begin
+                seg_data <= CHAR_NULL;
+            end
+            MENU: begin
+                seg_data <= CHAR_NULL; 
+            end
+            MATRIX_INPUT: begin
+                seg_data <= NUM_1; 
+            end
+            MATRIX_GEN: begin
+                seg_data <= NUM_2;
+            end
+            MATRIX_SHOW: begin
+                seg_data <= NUM_3; 
+            end
+            OP_SELECT: begin
+                // 第一阶段：显示4（忽略op_type_sw）
+                if (op_select_stage == 1'b0) begin
+                    seg_data <= NUM_4;
+                end
+                else begin
+                    // 第二阶段：显示对应运算类型字符,使用缓存的op_type_buffer避免数码管反复更新
+                if(op_type_buffer <=3'b100)begin
+                    case(op_type_buffer)
+                        OP_TRANSPOSE: seg_data <= CHAR_t;
+                        OP_ADD:       seg_data <= CHAR_A;
+                        OP_SCALAR_MUL:seg_data <= CHAR_B;
+                        OP_MATRIX_MUL:seg_data <= CHAR_C;
+                        OP_CONV:      seg_data <= CHAR_J;
+                    endcase
+                end else begin
+                    seg_data <= CHAR_E; 
+                    error_led <= 1'b1;
+                end
+                end
+           end
+            OPRAND_SELECT:begin
+            end
+            CALC:begin
+            end
+            FINISH:begin
+            end
+            ERROR_STATE: begin
+                error_led <= 1'b1;
+                seg_data <= CHAR_E; 
+            end
+            default:        seg_data <= CHAR_NULL;
+        endcase
+    end
+end
+
+
+
+
+
+// -------------------------- 状态转移组合逻辑 --------------------------
 always @(*) begin
-    next_state = state;  // 默认保持当前状态
+    next_state = state;
+    
     case (state)
         IDLE: begin
-            next_state = MENU;  // 复位后直接进入主菜单
+            next_state = MENU;
         end
         MENU: begin
-            if (confirm_btn) begin  // 消抖后的按键按下
+            if (btn_press && btn_released) begin
                 case (func_sw)
                     FUNC_INPUT: next_state = MATRIX_INPUT;
-                    FUNC_GEN: next_state = MATRIX_GEN;
-                    FUNC_SHOW: next_state = MATRIX_SHOW;
-                    FUNC_CALC: next_state = OP_SELECT;
-                    default: next_state = MENU;  // 无效功能，保持菜单
+                    FUNC_GEN:   next_state = MATRIX_GEN;
+                    FUNC_SHOW:  next_state = MATRIX_SHOW;
+                    FUNC_CALC:  next_state = OP_SELECT;
+                    //由于func_sw只有2位，default状态不会触发，但为了完整性，添加default分支
+                    default:    next_state = ERROR_STATE;
                 endcase
             end
         end
         MATRIX_INPUT: begin
-            if (confirm_btn) next_state = MENU;  // 按下返回菜单
-            else if (error_led) next_state = ERROR_STATE;  // 错误跳转
+            if (btn_press) next_state = MENU;
         end
         MATRIX_GEN: begin
-            if (confirm_btn) next_state = MENU;
-            else if (error_led) next_state = ERROR_STATE;
+            if (btn_press) next_state = MENU;
         end
         MATRIX_SHOW: begin
-            if (confirm_btn) next_state = MENU;
+            if (btn_press) next_state = MENU;
         end
         OP_SELECT: begin
-            if (confirm_btn) begin  // 消抖后的按键按下
-                // 仅当运算类型有效时，进入运算数选择
-                if (op_type_sw >= OP_TRANSPOSE && op_type_sw <= OP_CONV) begin
-                    next_state = OPRAND_SELECT;
-                end else begin
-                    next_state = OP_SELECT;  // 无效类型，保持当前状态
-                end
+            // 第一阶段按下确认键，仅切换阶段，不跳转状态
+            if (btn_press && op_select_stage == 1'b0) begin
+                next_state = OP_SELECT;
+            end 
+            // 第二阶段按下确认键，且缓冲器值有效：进入OPRAND_SELECT
+            else if (btn_press && op_select_stage == 1'b1 && op_type_sw <= 3'b100) begin
+                next_state = OPRAND_SELECT;
             end
+            
+            
         end
         OPRAND_SELECT: begin
-            if (confirm_btn) next_state = CALC;  // 按下进入运算
-            else if (error_led) next_state = ERROR_STATE;
+            if (btn_press) next_state = CALC;
         end
         CALC: begin
-            next_state = FINISH;  // 简化：运算直接完成
+           
+            next_state = FINISH;
         end
         FINISH: begin
-            if (confirm_btn) next_state = MENU;  // 按下返回菜单
+            if (btn_press) next_state = MENU;
         end
         ERROR_STATE: begin
-            if (confirm_btn) next_state = MENU;  // 按下返回菜单
+            if (btn_press) next_state = MENU;
         end
         default: next_state = IDLE;
     endcase
 end
-
 
 endmodule
