@@ -101,18 +101,18 @@ module top(
     end
 
     // 允许读取fifo
-    
+    reg tx_start_delayed;
     wire tx_busy;
     always @(posedge clk, negedge uart_rx_rst_n) begin
         if (!uart_rx_rst_n)
             read_fifo <= 1'b0;
-        else if (sending && !fifo_empty && !read_fifo && !tx_busy)
+        else if (sending && !fifo_empty && !read_fifo && !tx_busy && !tx_start_delayed)
             read_fifo <= 1'b1;
         else
             read_fifo <= 1'b0;
     end
     
-    reg tx_start_delayed;
+
     // <--- 2. 增加�?个always块来产生延迟信号
     always @(posedge clk or negedge uart_rx_rst_n) begin
         if (!uart_rx_rst_n)
