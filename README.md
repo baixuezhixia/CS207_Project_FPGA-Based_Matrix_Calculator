@@ -1,5 +1,4 @@
-# FPGA-Based Matrix Calculator
-
+# FPGA-Based Matrix Calculator jinitaimei
 A hardware-accelerated matrix calculator implemented on FPGA, supporting matrix addition, subtraction, multiplication, and transposition operations.
 
 ## Features
