@@ -7,10 +7,13 @@
 * Each matrix occupies a contiguous block of memory, with elements stored in
 * row-major order.
 *******************************************************************************/
+
+// 需要指定综合的时候是bram，否则综合的时候会是dram
 module matrix_memory #(
     parameter MATRIX_HEIGHT = 5,        // Maximum matrix height
     parameter MATRIX_WIDTH = 4,         // Maximum matrix width
-    parameter DATA_WIDTH = 4,           // Data width in bits
+    parameter DATA_WIDTH = 8,           // Data width in bits
+    // 4bit的位宽可能不够，所以修改成了8
     parameter MATRIX_COUNT = 4,         // Number of matrices supported
     parameter ADDRESS_WIDTH = 8         // Width of memory address bus
 )(
@@ -22,6 +25,7 @@ module matrix_memory #(
     input wire read_enable,
 
     input wire [DATA_WIDTH-1:0] data,
+    // 这里的data就是加法和乘法得到的resultdata
     input wire [1:0] matrix_id,         // Selects which matrix (0-3)
     input wire [3:0] row,               // Row index within matrix
     input wire [3:0] col,               // Column index within matrix

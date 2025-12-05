@@ -6,7 +6,7 @@
 module matrix_multiplication #(
     parameter MAX_ROWS = 32,
     parameter MAX_COLS = 32,
-    parameter DATA_WIDTH = 4,  // Current: 4-bit, Future: 32-bit fixed-point
+    parameter DATA_WIDTH = 8,  // Current: 4-bit, Future: 32-bit fixed-point
     parameter ACCUM_WIDTH = 8  // Accumulator width for intermediate results
 )(
     // System signals
