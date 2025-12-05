@@ -2,6 +2,7 @@ module translator(
     input [7:0] ascii,
     output [3:0] num
 );
+always @(*) begin
     case(ascii)
         8'h30: assign num = 4'd0;
         8'h31: assign num = 4'd1;
@@ -15,5 +16,5 @@ module translator(
         8'h39: assign num = 4'd9;
         default: assign num = 4'd0; // 默认情况
     endcase
-
+end
 endmodule
