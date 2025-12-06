@@ -14,10 +14,16 @@ module top_controller #(
     input wire rst_n,
 
     // FSM interface
-    input wire [3:0] fsm_state,
-    input wire [3:0] operation_type,
-    output reg operation_done,
-    output reg system_error,
+    input wire [1:0] func_sw,
+    input wire [2:0] op_sw,
+    input wire confirm_btn,
+    output wire error_led,
+    output wire [7:0] seg_cs,
+    output wire [7:0] seg_data,
+
+    // UART interface
+    input wire rx,
+    output wire tx,
 
     // Memory interface
     output reg [1:0] matrix_a_id,
@@ -38,29 +44,111 @@ module top_controller #(
     output wire calc_active,
     output wire error_state
 );
+    // The states
+    parameter   IDLE        = 4'd0,
+                MENU        = 4'd1,
+                MATRIX_INPUT = 4'd2,
+                MATRIX_GEN  = 4'd3,
+                MATRIX_SHOW = 4'd4,
+                OP_SELECT   = 4'd5,
+                OPRAND_SELECT = 4'd6,
+                CALC        = 4'd7,
+                ERROR_STATE = 4'd8,
+                FINISH      = 4'd9;
 
-    // Internal state registers
-    reg operation_active;
-    reg [1:0] current_matrix_a;
-    reg [1:0] current_matrix_b;
-    reg [1:0] current_result;
-    reg [3:0] current_operation;
-    reg error_flag;
+    // The operation types
+    parameter   OP_TRANSPOSE = 3'd0,
+            OP_ADD       = 3'd1,
+            OP_SCALAR_MUL= 3'd2,
+            OP_MATRIX_MUL= 3'd3,
+            OP_CONV      = 3'd4;
 
-    // Matrix selection logic (configurable through external inputs or fixed)
-    wire [1:0] ext_matrix_a_select = 2'b00;  // Matrix A
-    wire [1:0] ext_matrix_b_select = 2'b01;  // Matrix B
-    wire [1:0] ext_result_select   = 2'b10;  // Matrix C (for results)
+    // Add finite state machine here
+    wire [3:0] fsm_state;
+    wire [2:0] operation_type;
+    CircuitFSM fsm_inst (
+        .clk(clk),
+        .rst(rst_n),
+        .func_sw(func_sw),
+        .confirm_btn(confirm_btn),
+        .op_type_sw(op_sw),
+        .error_led(error_led),
+        .seg_data(seg_data),
+        .seg_cs(seg_cs),
+        .state_out(fsm_state),
+        .operation_type_out(operation_type)
+    );
 
-    // Operation type definitions (match FSM encoding)
-    localparam OP_TRANSPOSE   = 4'd0;
-    localparam OP_ADD         = 4'd1;
-    localparam OP_SCALAR_MUL  = 4'd2;
-    localparam OP_MATRIX_MUL  = 4'd3;
-    localparam OP_CONV        = 4'd4;
+    // Add uart rx/tx modules here.
+    wire [7:0] rx_data;
+    wire rx_done;
+    uart_rx #(
+        .CLK_FREQ(100_000_000),
+        .BAUD_RATE(115200)
+    ) uart_rx_inst (
+        .clk(clk),
+        .rst_n(rst_n),
+        .rx(rx),  // Assume rx is connected externally
+        .rx_data(rx_data),
+        .rx_done(rx_done) 
+    );
+
+    wire tx_busy;
+    uart_tx #(
+        .CLK_FREQ(100_000_000),
+        .BAUD_RATE(115200)
+    ) uart_tx_inst (
+        .clk(clk),
+        .rst_n(rst_n),
+        .tx_start(),
+        .tx_data(),   // TODO: Connect wires here.
+        .tx(tx),
+        .tx_busy(tx_busy)
+    );
+
+    // fifo is here.
+    wire fifo_full;
+    wire fifo_empty;
+    wire [7:0] tx_data;
+    reg read_fifo; // This is used to control to read from fifo.
+
+    wire is_digit;
+    // ASCII '0' is 8'h30, '9' is 8'h39
+    assign is_digit = (rx_data >= 8'h30) && (rx_data <= 8'h39);
+
+    wire fifo_write_en;
+    assign fifo_write_en = rx_done && is_digit;
+
+    sync_fifo #(
+        .BUF_SIZE(128),
+        .BUF_WIDTH(8)
+    ) fifo (
+        .i_clk(clk),
+        .i_rst(rst_n),
+        .i_w_en(fifo_write_en),
+        .i_r_en(read_fifo),
+        .i_data(rx_data),
+        .o_data(tx_data),
+        .o_buf_empty(fifo_empty),
+        .o_buf_full(fifo_full)
+    );
+
+
+    // // Internal state registers
+    // reg operation_active;
+    // reg [1:0] current_matrix_a;
+    // reg [1:0] current_matrix_b;
+    // reg [1:0] current_result;
+    // reg [3:0] current_operation;
+    // reg error_flag;
+
+    // // Matrix selection logic (configurable through external inputs or fixed)
+    // wire [1:0] ext_matrix_a_select = 2'b00;  // Matrix A
+    // wire [1:0] ext_matrix_b_select = 2'b01;  // Matrix B
+    // wire [1:0] ext_result_select   = 2'b10;  // Matrix C (for results)
 
     // Calculate result for scalar multiplication
-    wire [DATA_WIDTH-1:0] scalar_result = scalar_value;  // Simple pass-through
+    // wire [DATA_WIDTH-1:0] scalar_result = scalar_value;  // Simple pass-through
 
     // Status outputs
     assign calc_active = operation_active;

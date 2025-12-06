@@ -1,6 +1,7 @@
 module CircuitFSM(
     input wire clk,                      // 系统时钟
     input wire rst,                    // 系统复位 (Active High)
+    input wire force_error,  
     input wire [1:0] func_sw,            // 功能选择拨码
     input wire confirm_btn,              // 确认按键 (Active High)
     input wire [2:0] op_type_sw,         // 运算类型选择拨码
@@ -8,6 +9,8 @@ module CircuitFSM(
     output reg error_led,                // 错误LED
     output reg [7:0] seg_data,           // 数码管段选 (位序: [a b c d e f g dp])
     output reg [7:0] seg_cs              // 数码管位选 (Active High 选中)
+    output wire [3:0] state_out           
+    output wire [2:0] operation_type_out
 );
 //s0-s4按下是1，s5s6按下是0
 // -------------------------- ״̬���� --------------------------
@@ -138,7 +141,10 @@ always @(posedge clk or posedge rst) begin
     //复位按钮高电平有效（按下为高电平）
     if (rst ==1'b1) begin
         state <= IDLE;
-    end else begin
+    end else if (force_error) begin
+        state <= ERROR_STATE;
+    end
+    begin
         state <= next_state;
     end
 end
@@ -272,5 +278,6 @@ always @(*) begin
         default: next_state = IDLE;
     endcase
 end
-
+assign state_out = state;
+assign operation_type_out = op_type_buffer;
 endmodule
