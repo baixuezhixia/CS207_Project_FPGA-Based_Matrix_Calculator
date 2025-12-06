@@ -133,147 +133,261 @@ module top_controller #(
         .o_buf_full(fifo_full)
     );
 
+    //================================================================
+    // 新增：实例化 Memory Manager 和 ASCII-to-Int Translator
+    //================================================================
+    wire [7:0] manager_rd_data;
+    reg manager_wr_en, manager_rd_en;
+    reg [2:0] manager_wr_h, manager_wr_w, manager_rd_h, manager_rd_w;
+    reg [2:0] manager_wr_row, manager_wr_col, manager_rd_row, manager_rd_col;
+    reg [7:0] manager_wr_data;
+    reg manager_rd_id;
+    reg manager_wr_matrix_done;
+    reg [2:0] manager_wr_done_h, manager_wr_done_w;
 
-    // // Internal state registers
-    // reg operation_active;
-    // reg [1:0] current_matrix_a;
-    // reg [1:0] current_matrix_b;
-    // reg [1:0] current_result;
-    // reg [3:0] current_operation;
-    // reg error_flag;
+    matrix_memory_manager mem_manager (
+        .clk(clk),
+        .rst_n(rst_n),
+        .clear_all_data(1'b0), // TODO: 连接到一个控制信号
 
-    // // Matrix selection logic (configurable through external inputs or fixed)
-    // wire [1:0] ext_matrix_a_select = 2'b00;  // Matrix A
-    // wire [1:0] ext_matrix_b_select = 2'b01;  // Matrix B
-    // wire [1:0] ext_result_select   = 2'b10;  // Matrix C (for results)
+        .wr_en(manager_wr_en),
+        .wr_height(manager_wr_h),
+        .wr_width(manager_wr_w),
+        .wr_row(manager_wr_row),
+        .wr_col(manager_wr_col),
+        .wr_data(manager_wr_data),
 
-    // Calculate result for scalar multiplication
-    // wire [DATA_WIDTH-1:0] scalar_result = scalar_value;  // Simple pass-through
+        .rd_en(manager_rd_en),
+        .rd_height(manager_rd_h),
+        .rd_width(manager_rd_w),
+        .rd_id(manager_rd_id),
+        .rd_row(manager_rd_row),
+        .rd_col(manager_rd_col),
+        .rd_data(manager_rd_data),
 
-    // Status outputs
-    assign calc_active = operation_active;
-    assign error_state = error_flag;
+        .wr_matrix_done(manager_wr_matrix_done),
+        .wr_done_height(manager_wr_done_h),
+        .wr_done_width(manager_wr_done_w)
+    );
 
-    // Main control logic - minimal integration
+    wire [3:0] translated_num;
+    translator ascii_to_int (
+        .ascii(tx_data), // 从FIFO读出的数据
+        .num(translated_num)
+    );
+
+    //================================================================
+    // 新增：用于 UART 矩阵输入的控制逻辑和状态机
+    //================================================================
+    reg [1:0] rx_input_state; // 矩阵接收的子状态机
+    localparam  RX_STATE_IDLE   = 2'd0,
+                RX_STATE_GET_H  = 2'd1,
+                RX_STATE_GET_W  = 2'd2,
+                RX_STATE_GET_DATA = 2'd3;
+
+    reg [2:0] rx_matrix_h, rx_matrix_w;
+    reg [2:0] rx_row_count, rx_col_count;
+    reg [7:0] element_buffer; // 用于组合两位数
+    reg element_is_second_digit;
+
+    //================================================================
+    // 修改：用于 MATRIX_GEN 的控制逻辑
+    //================================================================
+    reg [1:0] gen_input_state; // 矩阵生成的子状态机
+    localparam  GEN_STATE_IDLE   = 2'd0,
+                GEN_STATE_GET_H  = 2'd1,
+                GEN_STATE_GET_W  = 2'd2,
+                GEN_STATE_GET_N  = 2'd3;
+
+    reg gen_active; // 标志位，指示矩阵生成正在进行
+    reg [2:0] gen_matrix_h, gen_matrix_w, gen_matrix_n;
+    reg [2:0] gen_matrix_count, gen_row_count, gen_col_count;
+    reg [7:0] lfsr; // 8位线性反馈移位寄存器
+
+    // --- 主状态机控制逻辑 ---
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            // Reset all signals
-            operation_done <= 1'b0;
-            system_error <= 1'b0;
-            matrix_a_id <= 2'b00;
-            matrix_b_id <= 2'b00;
-            result_matrix_id <= 2'b00;
-            memory_read_en <= 1'b0;
-            memory_write_en <= 1'b0;
-            op_start <= 1'b0;
-            op_select <= 4'd0;
+            // --- 复位所有控制信号 ---
             operation_active <= 1'b0;
             error_flag <= 1'b0;
-            current_matrix_a <= 2'b00;
-            current_matrix_b <= 2'b00;
-            current_result <= 2'b00;
-            current_operation <= 4'd0;
-        end else begin
-            // Default signal values
-            operation_done <= 1'b0;
             system_error <= 1'b0;
             op_start <= 1'b0;
+            op_select <= 4'd0;
+            
             memory_read_en <= 1'b0;
             memory_write_en <= 1'b0;
 
-            // Simple state-based operation control
-            case (fsm_state)
-                4'd7: begin  // CALC state from FSM
-                    if (!operation_active) begin
-                        // Start new operation
-                        operation_active <= 1'b1;
-                        current_operation <= operation_type;
-                        op_select <= operation_type;
+            rx_receiving_matrix <= 1'b0;
+            matrix_input_done <= 1'b0;
+            rx_matrix_h <= 0;
+            rx_matrix_w <= 0;
+            rx_row_count <= 0;
+            rx_col_count <= 0;
+            read_fifo <= 0;
 
-                        // Select matrices based on operation type
-                        case (operation_type)
-                            OP_TRANSPOSE: begin
-                                // Transpose: A -> B
-                                current_matrix_a <= ext_matrix_a_select;
-                                current_matrix_b <= ext_matrix_b_select;  // Not used
-                                current_result <= ext_result_select;
+        end else begin
+            // --- 每个周期的默认行为 ---
+            op_start <= 1'b0; // op_start 是单周期脉冲，默认拉低
+            memory_write_en <= 1'b0;
+            read_fifo <= 0; // 默认不读FIFO
+
+            case (fsm_state)
+                IDLE: begin
+                    // TODO: 系统空闲，可以执行一些初始化或低功耗操作
+                    error_flag <= 1'b0;
+                    operation_active <= 1'b0;
+                end
+
+                MENU: begin
+                    // TODO: 在菜单状态，等待FSM跳转。可以清除之前的操作状态。
+                    error_flag <= 1'b0;
+                    operation_active <= 1'b0;
+                end
+
+                MATRIX_INPUT: begin
+                    // TODO: 实现通过UART接收矩阵的逻辑
+                    // 这是一个复杂的状态，通常内部还需要一个小的状态机来处理
+                    // 1. 从FIFO读取高度(H)
+                    // 2. 从FIFO读取宽度(W)
+                    // 3. 循环 H*W 次，从FIFO读取元素并写入memory_manager
+                    // 4. 写入完成后，置位 matrix_input_done 标志
+                    // 5. 如果FIFO为空，则等待；如果数据格式错误，则置位 error_flag
+                    read_fifo <= !fifo_empty; // 如果FIFO不空，就请求读取
+                    if (read_fifo) begin // 当一个数字从FIFO中成功读出
+                        case (rx_input_state)
+                            RX_STATE_IDLE: begin
+                                // 接收流程开始，第一个数字是高度
+                                rx_matrix_h <= translated_num;
+                                rx_input_state <= RX_STATE_GET_W;
                             end
-                            OP_ADD: begin
-                                // Addition: A + B -> C
-                                current_matrix_a <= ext_matrix_a_select;
-                                current_matrix_b <= ext_matrix_b_select;
-                                current_result <= ext_result_select;
+
+                            RX_STATE_GET_W: begin
+                                // 第二个数字是宽度
+                                rx_matrix_w <= translated_num;
+                                rx_row_count <= 0;
+                                rx_col_count <= 0;
+                                element_is_second_digit <= 1'b0; // 准备接收元素
+                                rx_input_state <= RX_STATE_GET_DATA;
                             end
-                            OP_SCALAR_MUL: begin
-                                // Scalar multiplication: k * A -> B
-                                current_matrix_a <= ext_matrix_a_select;
-                                current_matrix_b <= ext_matrix_b_select;  // Scalar value
-                                current_result <= ext_result_select;
-                            end
-                            OP_MATRIX_MUL: begin
-                                // Matrix multiplication: A * B -> C
-                                current_matrix_a <= ext_matrix_a_select;
-                                current_matrix_b <= ext_matrix_b_select;
-                                current_result <= ext_result_select;
-                            end
-                            OP_CONV: begin
-                                // Convolution: Image * Kernel -> Result
-                                current_matrix_a <= ext_matrix_a_select;  // Image
-                                current_matrix_b <= ext_matrix_b_select;  // Kernel
-                                current_result <= ext_result_select;
-                            end
-                            default: begin
-                                // Invalid operation
-                                error_flag <= 1'b1;
-                                operation_active <= 1'b0;
+
+                            RX_STATE_GET_DATA: begin
+                                // 接收矩阵元素，假设元素是两位十进制数
+                                if (!element_is_second_digit) begin
+                                    // 这是元素的第一个数字 (十位)
+                                    element_buffer <= translated_num * 10;
+                                    element_is_second_digit <= 1'b1;
+                                end else begin
+                                    // 这是元素的第二个数字 (个位)，现在可以写入了
+                                    manager_wr_en <= 1'b1;
+                                    manager_wr_h <= rx_matrix_h;
+                                    manager_wr_w <= rx_matrix_w;
+                                    manager_wr_row <= rx_row_count;
+                                    manager_wr_col <= rx_col_count;
+                                    manager_wr_data <= element_buffer + translated_num;
+
+                                    // 更新下一个写入位置
+                                    if (rx_col_count == rx_matrix_w - 1) begin
+                                        rx_col_count <= 0;
+                                        if (rx_row_count == rx_matrix_h - 1) begin
+                                            // 整个矩阵写入完成
+                                            rx_input_state <= RX_STATE_IDLE; // 回到空闲，等待下一个矩阵
+                                            // 在下一周期，拉高 wr_matrix_done
+                                            manager_wr_matrix_done <= 1'b1; 
+                                            manager_wr_done_h <= rx_matrix_h;
+                                            manager_wr_done_w <= rx_matrix_w;
+                                        end else begin
+                                            rx_row_count <= rx_row_count + 1;
+                                        end
+                                    end else begin
+                                        rx_col_count <= rx_col_count + 1;
+                                    end
+                                    element_is_second_digit <= 1'b0; // 准备接收下一个元素的第一个数字
+                                end
                             end
                         endcase
+                    end
+                end
 
-                        // Set matrix IDs
-                        matrix_a_id <= current_matrix_a;
-                        matrix_b_id <= current_matrix_b;
-                        result_matrix_id <= current_result;
-
-                        // Start operation
-                        op_start <= 1'b1;
-                    end else begin
-                        // Wait for operation completion
-                        if (op_done) begin
-                            operation_active <= 1'b0;
-                            operation_done <= 1'b1;
-                            op_start <= 1'b0;
+                MATRIX_GEN: begin
+                    // TODO: 实现随机生成矩阵的逻辑
+                    // 1. 触发一个随机数生成器
+                    // 2. 将生成的矩阵写入 memory_manager
+                    // 当FSM进入此状态时，通过子状态机从FIFO读取参数
+                    if (!gen_active) begin
+                        read_fifo <= !fifo_empty; // 如果没在生成，就尝试从FIFO读参数
+                        if (read_fifo) begin
+                            case (gen_input_state)
+                                GEN_STATE_IDLE: begin
+                                    gen_matrix_h <= translated_num;
+                                    gen_input_state <= GEN_STATE_GET_W;
+                                end
+                                GEN_STATE_GET_W: begin
+                                    gen_matrix_w <= translated_num;
+                                    gen_input_state <= GEN_STATE_GET_N;
+                                end
+                                GEN_STATE_GET_N: begin
+                                    gen_matrix_n <= translated_num;
+                                    gen_input_state <= GEN_STATE_IDLE; // 参数读取完毕
+                                    // 启动生成过程
+                                    if (translated_num > 0) begin
+                                        gen_active <= 1'b1; 
+                                        gen_matrix_count <= 0;
+                                        gen_row_count <= 0;
+                                        gen_col_count <= 0;
+                                    end
+                                end
+                            endcase
                         end
                     end
                 end
 
-                4'd8: begin  // ERROR_STATE
+                MATRIX_SHOW: begin
+                    // TODO: 实现显示矩阵的逻辑
+                    // 1. 从 memory_manager 读取矩阵
+                    // 2. 将矩阵元素通过 UART 发送出去
+                end
+
+                OP_SELECT: begin
+                    // TODO: FSM 在此状态选择运算类型，top_controller 可能需要根据
+                    // operation_type 预加载一些配置
+                end
+
+                OPRAND_SELECT: begin
+                    // TODO: 在此状态下，通过拨码开关或UART选择要操作的矩阵ID
+                    // 例如: current_matrix_a <= 某个开关的值;
+                end
+
+                CALC: begin
+                    // TODO: 执行计算
+                    if (!operation_active && !op_done) begin
+                        // 如果当前没有操作在进行，则开始一个新操作
+                        operation_active <= 1'b1;
+                        op_select <= operation_type; // 从FSM获取操作类型
+                        op_start <= 1'b1; // 拉高一周期 op_start
+                        
+                        // TODO: 在这里设置要操作的矩阵的尺寸和ID
+                        // 这些信息需要传递给 memory_manager 和 运算单元
+                    end
+                    else if (operation_active && op_done) begin
+                        // 如果操作已完成
+                        operation_active <= 1'b0;
+                        // TODO: 可以触发FSM跳转到FINISH状态
+                    end
+                end
+
+                FINISH: begin
+                    // TODO: 计算完成，可以准备显示结果或返回菜单
+                    operation_active <= 1'b0;
+                end
+
+                ERROR_STATE: begin
+                    // TODO: 系统进入错误状态
                     error_flag <= 1'b1;
-                    system_error <= 1'b1;
+                    // 可以执行一些错误处理，比如闪烁LED
                 end
 
                 default: begin
-                    // Idle or other states - reset operation signals
-                    operation_active <= 1'b0;
-                    error_flag <= 1'b0;
-                    op_start <= 1'b0;
-                end
-            endcase
-        end
-    end
-
-    // Memory control logic
-    always @(*) begin
-        // Default memory control signals
-        memory_read_en = 1'b0;
-        memory_write_en = 1'b0;
-
-        if (operation_active) begin
-            case (current_operation)
-                OP_TRANSPOSE, OP_ADD, OP_SCALAR_MUL, OP_MATRIX_MUL, OP_CONV: begin
-                    // Enable memory operations during calculation
-                    // Actual read/write control comes from operation units
-                    memory_read_en = 1'b1;  // Always reading during operations
-                    memory_write_en = op_done;  // Write when operation completes
+                    // 默认状态，通常不应该进入
                 end
             endcase
         end
