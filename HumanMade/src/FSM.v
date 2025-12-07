@@ -7,12 +7,12 @@ module CircuitFSM(
     input wire [2:0] op_type_sw,         // 运算类型选择拨码
 
     output reg error_led,                // 错误LED
-    output reg [7:0] seg_data,           // 数码管段选 (位序: [a b c d e f g dp])
-    output reg [7:0] seg_cs              // 数码管位选 (Active High 选中)
-    output wire [3:0] state_out           
+    output reg [7:0] seg_data,           // 数码管段�? (位序: [a b c d e f g dp])
+    output reg [7:0] seg_cs,              // 数码管位�? (Active High 选中)
+    output wire [3:0] state_out,           
     output wire [2:0] operation_type_out
 );
-//s0-s4按下是1，s5s6按下是0
+//s0-s4按下�?1，s5s6按下�?0
 // -------------------------- ״̬���� --------------------------
 parameter   IDLE        = 4'd0,
             MENU        = 4'd1,
@@ -38,7 +38,7 @@ parameter   OP_TRANSPOSE = 3'd0,
             OP_MATRIX_MUL= 3'd3,
             OP_CONV      = 3'd4;
 
-// -------------------------- 7段数码管字符编码 (共阳极: 0=亮, 1=灭, 位序: [a b c d e f g dp]) --------------------------
+// -------------------------- 7段数码管字符编码 (共阳�?: 0=�?, 1=�?, 位序: [a b c d e f g dp]) --------------------------
 // 官方数字编码
 parameter NUM_0 = 8'b1111_1100; 
 parameter NUM_1 = 8'b0110_0000; 
@@ -47,7 +47,7 @@ parameter NUM_3 = 8'b1111_0010;
 parameter NUM_4 = 8'b0110_0110; 
 
 
-// FSM 状态字符
+// FSM 状�?�字�?
 parameter CHAR_t    = 8'b0001_1110;  // t (只亮 d, e, f, g)
 parameter CHAR_A    = 8'b1110_1110;  // A (只亮 a,b,c,e,f,g)
 parameter CHAR_B    = 8'b0011_1110;  // b (只亮 c,d,e,f,g)
@@ -55,50 +55,50 @@ parameter CHAR_C    = 8'b1001_1100;  // C (只亮 a,d,e,f)
 parameter CHAR_J    = 8'b0111_1000;  // J (只亮 b,c,d,e)
 parameter CHAR_E    = 8'b1001_1110;  // E (只亮 a,d,e,f,g)
 
-parameter CHAR_NULL = 8'b0000_0000;  // 全灭(所有段都为 '0')
+parameter CHAR_NULL = 8'b0000_0000;  // 全灭(�?有段都为 '0')
 
 // ״̬�Ĵ���
 reg [3:0] state;
 reg [3:0] next_state;
-reg op_select_stage; //1位标记OP_SELECT阶段：0-第一阶段，显示“4”；1-第二阶段，显示运算类型的字符
-reg [2:0] op_type_buffer; // 缓存运算类型选择拨码的值,避免数码管反复更新运算类型的字符
+reg op_select_stage; //1位标记OP_SELECT阶段�?0-第一阶段，显示�??4”；1-第二阶段，显示运算类型的字符
+reg [2:0] op_type_buffer; // 缓存运算类型选择拨码的�??,避免数码管反复更新运算类型的字符
 
 
-// 按键消抖和脉冲生成相关
-reg [19:0] debounce_counter; // 10ms消抖周期：1,000,000个时钟周期
+// 按键消抖和脉冲生成相�?
+reg [19:0] debounce_counter; // 10ms消抖周期�?1,000,000个时钟周�?
 reg btn_prev;
-reg btn_press;       // 单周期脉冲信号 (指示按键稳定按下)
+reg btn_press;       // 单周期脉冲信�? (指示按键稳定按下)
 reg btn_released;    // 按键释放标志 
 
-// -------------------------- 按键消抖与脉冲生成逻辑 (低电平按下) --------------------------
+// -------------------------- 按键消抖与脉冲生成�?�辑 (低电平按�?) --------------------------
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
         debounce_counter <= 20'd0;
-        btn_prev <= 1'b0;         // 按下为1，松开默认0
+        btn_prev <= 1'b0;         // 按下�?1，松�?默认0
         btn_press <= 1'b0;
         btn_released <= 1'b1;
     end else begin
-        // 记录前一个周期的按键状态
+        // 记录前一个周期的按键状�??
         btn_prev <= confirm_btn;
 
-        // A. 计数器逻辑 (低电平按下时计数)
-        if (confirm_btn == 1'b0) begin // 未按下 (1) 时，计数器清零
+        // A. 计数器�?�辑 (低电平按下时计数)
+        if (confirm_btn == 1'b0) begin // 未按�? (1) 时，计数器清�?
             debounce_counter <= 20'd0;
-        end else if (debounce_counter == 20'd1000000) begin // 计数到最大值，保持
+        end else if (debounce_counter == 20'd1000000) begin // 计数到最大�?�，保持
             debounce_counter <= debounce_counter;
-        end else begin // 按下 (1) 时，计数器递增
+        end else begin // 按下 (1) 时，计数器�?�增
             debounce_counter <= debounce_counter + 1'b1;
         end
 
-        // B. 单周期脉冲生成 (在计数器达到 CNT_MAX - 1 时产生脉冲)
+        // B. 单周期脉冲生�? (在计数器达到 CNT_MAX - 1 时产生脉�?)
         if (debounce_counter == 20'd999999) begin 
             btn_press <= 1'b1;
         end else begin
             btn_press <= 1'b0;
         end
 
-        // C. 按键释放标志 (确保 FSM 只响应一次按下)
-        // 稳定释放：当按键为低电平 (0) 且没有按下脉冲时，设置为释放状态
+        // C. 按键释放标志 (确保 FSM 只响应一次按�?)
+        // 稳定释放：当按键为低电平 (0) 且没有按下脉冲时，设置为释放状�??
         if (confirm_btn == 1'b0 && btn_press == 1'b0) begin
             btn_released <= 1'b1; 
         end else if (btn_press) begin 
@@ -109,12 +109,12 @@ end
 // -------------------------- OP_SELECT阶段标记时序逻辑 --------------------------
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
-        op_select_stage <= 1'b0; // 复位后默认第一阶段
+        op_select_stage <= 1'b0; // 复位后默认第�?阶段
         op_type_buffer <= 3'd0;
     end else begin
         case (state)
             MENU: begin
-                // 从MENU进入OP_SELECT前，重置为第一阶段
+                // 从MENU进入OP_SELECT前，重置为第�?阶段
                 op_select_stage <= 1'b0;
                 op_type_buffer <= 3'd0; 
             end
@@ -122,23 +122,23 @@ always @(posedge clk or posedge rst) begin
                 // 第一阶段按下确认键，进入第二阶段
                 if (btn_press && op_select_stage == 1'b0) begin
                     op_select_stage <= 1'b1;
-                    op_type_buffer <= op_type_sw; // 首次确认：存入当前拨码值
+                    op_type_buffer <= op_type_sw; // 首次确认：存入当前拨码�??
                 end
                 else if (btn_press && op_select_stage == 1'b1) begin
-                    op_type_buffer <= op_type_sw; // 再次确认：更新为最新拨码值
+                    op_type_buffer <= op_type_sw; // 再次确认：更新为�?新拨码�??
                 end
             end
             default: begin
-                // 离开OP_SELECT状态，重置为第一阶段
+                // 离开OP_SELECT状�?�，重置为第�?阶段
                 op_select_stage <= 1'b0;
                 op_type_buffer <= 3'd0;
             end
         endcase
     end
 end
-// -------------------------- FSM 状态转移时序逻辑 (低电平复位) --------------------------
+// -------------------------- FSM 状�?�转移时序�?�辑 (低电平复�?) --------------------------
 always @(posedge clk or posedge rst) begin
-    //复位按钮高电平有效（按下为高电平）
+    //复位按钮高电平有效（按下为高电平�?
     if (rst ==1'b1) begin
         state <= IDLE;
     end else if (force_error) begin
@@ -148,7 +148,7 @@ always @(posedge clk or posedge rst) begin
         state <= next_state;
     end
 end
-// -------------------------- 数码管位选逻辑 (锁定 G2 位) (低电平复位) --------------------------
+// -------------------------- 数码管位选�?�辑 (锁定 G2 �?) (低电平复�?) --------------------------
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
         seg_cs <= 8'b00000001;  // 选中 seg_cs[0]
@@ -182,12 +182,12 @@ always @(posedge clk or posedge rst) begin
                 seg_data <= NUM_3; 
             end
             OP_SELECT: begin
-                // 第一阶段：显示4（忽略op_type_sw）
+                // 第一阶段：显�?4（忽略op_type_sw�?
                 if (op_select_stage == 1'b0) begin
                     seg_data <= NUM_4;
                 end
                 else begin
-                    // 第二阶段：显示对应运算类型字符,使用缓存的op_type_buffer避免数码管反复更新
+                    // 第二阶段：显示对应运算类型字�?,使用缓存的op_type_buffer避免数码管反复更�?
                 if(op_type_buffer <=3'b100)begin
                     case(op_type_buffer)
                         OP_TRANSPOSE: seg_data <= CHAR_t;
@@ -221,7 +221,7 @@ end
 
 
 
-// -------------------------- 状态转移组合逻辑 --------------------------
+// -------------------------- 状�?�转移组合�?�辑 --------------------------
 always @(*) begin
     next_state = state;
     
@@ -236,7 +236,7 @@ always @(*) begin
                     FUNC_GEN:   next_state = MATRIX_GEN;
                     FUNC_SHOW:  next_state = MATRIX_SHOW;
                     FUNC_CALC:  next_state = OP_SELECT;
-                    //由于func_sw只有2位，default状态不会触发，但为了完整性，添加default分支
+                    //由于func_sw只有2位，default状�?�不会触发，但为了完整�?�，添加default分支
                     default:    next_state = ERROR_STATE;
                 endcase
             end
@@ -251,7 +251,7 @@ always @(*) begin
             if (btn_press) next_state = MENU;
         end
         OP_SELECT: begin
-            // 第一阶段按下确认键，仅切换阶段，不跳转状态
+            // 第一阶段按下确认键，仅切换阶段，不跳转状�?
             if (btn_press && op_select_stage == 1'b0) begin
                 next_state = OP_SELECT;
             end 

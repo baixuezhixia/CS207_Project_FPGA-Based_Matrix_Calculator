@@ -5,7 +5,7 @@
 *******************************************************************************/
 module matrix_memory #(
     parameter DATA_WIDTH = 8,
-    parameter MEMORY_DEPTH = 256, // 总存储深度，例如 128 个 8-bit 字
+    parameter MEMORY_DEPTH = 256, // 总存储深度，例如 128 �? 8-bit �?
     // 计算地址位宽: $clog2(MEMORY_DEPTH)
     parameter ADDRESS_WIDTH = 8  // log2(128) = 7
 )(
@@ -44,9 +44,9 @@ module matrix_memory #(
     end
 
     // Memory clear operation
+    integer i;
     always @(posedge clk) begin
         if (clear_mem) begin
-            integer i;
             for (i = 0; i < MEMORY_DEPTH; i = i + 1) begin
                 memory[i] <= {DATA_WIDTH{1'b0}};
             end

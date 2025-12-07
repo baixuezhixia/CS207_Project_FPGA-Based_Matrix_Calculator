@@ -10,12 +10,13 @@ set_property -dict {PACKAGE_PIN N4 IOSTANDARD LVCMOS33} [get_ports func_sw[1]]
 
 set_property -dict {PACKAGE_PIN R11 IOSTANDARD LVCMOS33 } [get_ports confirm_btn]
 
-set_property -dict {PACKAGE_PIN M4 IOSTANDARD LVCMOS33 } [get_ports op_type_sw[0]]
-set_property -dict {PACKAGE_PIN R2 IOSTANDARD LVCMOS33 } [get_ports op_type_sw[1]]
-set_property -dict {PACKAGE_PIN P2 IOSTANDARD LVCMOS33 } [get_ports op_type_sw[2]]
-set_property -dict {PACKAGE_PIN P3 IOSTANDARD LVCMOS33 } [get_ports op_type_sw[3]]
+set_property -dict {PACKAGE_PIN M4 IOSTANDARD LVCMOS33 } [get_ports op_sw[0]]
+set_property -dict {PACKAGE_PIN R2 IOSTANDARD LVCMOS33 } [get_ports op_sw[1]]
+set_property -dict {PACKAGE_PIN P2 IOSTANDARD LVCMOS33 } [get_ports op_sw[2]]
 
 set_property -dict {PACKAGE_PIN F6 IOSTANDARD LVCMOS33} [get_ports error_led]
+set_property -dict {PACKAGE_PIN T4 IOSTANDARD LVCMOS33} [get_ports tx]
+set_property -dict {PACKAGE_PIN N5 IOSTANDARD LVCMOS33} [get_ports rx]
 
 
 set_property IOSTANDARD LVCMOS33 [get_ports seg_cs[*]] 
