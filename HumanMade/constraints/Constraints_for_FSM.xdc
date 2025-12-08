@@ -17,7 +17,8 @@ set_property -dict {PACKAGE_PIN P2 IOSTANDARD LVCMOS33 } [get_ports op_sw[2]]
 set_property -dict {PACKAGE_PIN F6 IOSTANDARD LVCMOS33} [get_ports error_led]
 set_property -dict {PACKAGE_PIN T4 IOSTANDARD LVCMOS33} [get_ports tx]
 set_property -dict {PACKAGE_PIN N5 IOSTANDARD LVCMOS33} [get_ports rx]
-
+set_property -dict {PACKAGE_PIN H4 IOSTANDARD LVCMOS33} [get_ports matrix_done_flag]
+set_property -dict {PACKAGE_PIN J4 IOSTANDARD LVCMOS33} [get_ports input_flag]
 
 set_property IOSTANDARD LVCMOS33 [get_ports seg_cs[*]] 
 set_property PACKAGE_PIN G2 [get_ports seg_cs[0]] 

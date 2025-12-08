@@ -17,7 +17,7 @@ module matrix_memory #(
     // Simplified Interface
     input wire write_enable,
     input wire read_enable,
-    input wire [ADDRESS_WIDTH-1:0] address, // 直接使用绝对地址
+    input [ADDRESS_WIDTH-1:0] address, // 直接使用绝对地址
     input wire [DATA_WIDTH-1:0] data_in,
 
     // Data output
