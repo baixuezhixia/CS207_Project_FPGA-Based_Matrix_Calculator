@@ -21,7 +21,10 @@ module top_controller #(
     output wire [7:0] seg_data,  // 数码管段选信号（显示当前状�?�数字）
     // output tx_fifo_empty,
     output reg matrix_done_flag, // 矩阵写入完成标志：用于指示内存管理器已完成矩阵写�?
-    output reg input_flag,       // 输入完成标志：用于指示已完成矩阵输入                 
+    output reg input_flag,       // 输入完成标志：用于指示已完成矩阵输入    
+    output reg [2:0] rx_matrix_w,             
+    output fifo_empty,            // 输入 FIFO 空标�?
+    output reg [3:0] input_step, // 输入阶段的步骤计数器
 
     // --- UART 接口 (连接 PC 串口) ---
     input wire rx,           // UART 接收引脚
@@ -129,12 +132,13 @@ module top_controller #(
     // 5. 输入处理逻辑 (Input Filtering & FIFO)
     // ========================================================================
     // 这一块非常关键：负责过滤掉空格�?�换行等非数字字符，只把纯数字存�? FIFO
-    wire fifo_empty;            // 输入 FIFO 空标�?
+    // wire fifo_empty;            // 输入 FIFO 空标�?
     wire [7:0] fifo_out_data;   // 从输�? FIFO 读出的数据（ASCII码）
     reg read_fifo;              // 读使能：我们的状态机控制这个信号来取�?
     
     // 判断接收到的字符是否为数�? '0'-'9' (ASCII 0x30-0x39)
-    wire is_digit = (rx_data >= 8'h30) && (rx_data <= 8'h39);
+    wire is_digit;
+    assign is_digit = (rx_data >= 8'h30) && (rx_data <= 8'h39);
     wire [7:0] translated_num;
     assign translated_num = rx_data - 8'h30; // 转换为数�? (ASCII '0' -> 0)
     
@@ -207,11 +211,12 @@ module top_controller #(
     // ========================================================================
     // 8. 子状态机变量定义
     // ========================================================================
-    reg [2:0] input_step; // 输入阶段的步骤计数器
+    //reg [2:0] input_step; // 输入阶段的步骤计数器
     reg [3:0] show_step;  // 显示阶段的步骤计数器
     
     // 输入阶段用的临时寄存�?
-    reg [2:0] rx_matrix_h, rx_matrix_w;
+    reg [2:0] rx_matrix_h;
+    // reg [2:0] rx_matrix_w;  # 暂时移除
     reg [2:0] rx_row_count, rx_col_count;
     
     // 显示阶段用的临时寄存�?
@@ -267,11 +272,12 @@ module top_controller #(
                                 input_step <= 1;
                             end
                         end
-                        1: begin 
-                            read_fifo <= 0;     // 2. 等待 (关键！)
+                        1: begin // 2. 等待 (关键！)
+                            read_fifo <= 0;
                             input_step <= 2;
                         end
                         2: begin 
+                            read_fifo <= 0;    
                             rx_matrix_h <= fifo_out_data[2:0]; // 3. 锁存
                             input_step <= 3;
                         end
@@ -283,28 +289,31 @@ module top_controller #(
                                 input_step <= 4;
                             end
                         end
-                        4: begin 
-                            read_fifo <= 0;     // 2. 等待 (关键！)
+                        4: begin // 2. 等待 (关键！)
+                            read_fifo <= 0;
                             input_step <= 5;
                         end
                         5: begin 
-                            // 修复：这里必须用 fifo_out_data，不能用 translated_num
                             rx_matrix_w <= fifo_out_data[2:0]; 
                             rx_row_count <= 0;
                             rx_col_count <= 0;
-                            input_step <= 6;
+                            read_fifo <= 0;
+                            input_step <= 7;   // 这样可以吗！！！！！！
                         end
 
                         // --- 循环获取矩阵元素 ---
-                        6: begin 
+                        7: begin
                             if (!fifo_empty) begin
-                                read_fifo <= 1; // 1. 请求
-                                input_step <= 7;
+                                read_fifo <= 1;     // 2. 等待 (关键！)
+                                input_step <= 8;
+                            end else begin
+                                read_fifo <= 0; // 保持读使能为0，等待数据到来
+                                input_step <= 7; // 保持在此步，继续等待
                             end
                         end
-                        7: begin 
-                            read_fifo <= 0;     // 2. 等待 (关键！)
-                            input_step <= 8;
+                        9: begin
+                            read_fifo <= 0; // 清除读使能
+                            input_step <= 8; // 回到等待下一个数
                         end
                         8: begin // 3. 锁存并写入
                             manager_wr_en <= 1;
@@ -313,6 +322,7 @@ module top_controller #(
                             manager_wr_row <= rx_row_count;
                             manager_wr_col <= rx_col_count;
                             manager_wr_data <= {4'd0, fifo_out_data[3:0]}; 
+                            read_fifo <= 0;
 
                             if (rx_col_count == rx_matrix_w - 1) begin
                                 rx_col_count <= 0;
@@ -323,11 +333,11 @@ module top_controller #(
                                     input_step <= 0; 
                                 end else begin
                                     rx_row_count <= rx_row_count + 1;
-                                    input_step <= 6;
+                                    input_step <= 7;
                                 end
                         end else begin
                             rx_col_count <= rx_col_count + 1;
-                            input_step <= 6; 
+                            input_step <= 7; 
                         end
                     end
                 endcase
@@ -343,45 +353,54 @@ module top_controller #(
                         0: begin // 步骤0：检查FIFO并请求数�?
                             if (!fifo_empty) begin
                                 read_fifo <= 1;
-                                show_step <= 1;
+                                show_step <= 2;
                             end
                         end
-                        1: begin // 步骤1：锁存高度数�?
+                        1: begin // 步骤1：等待 (关键！)
                             read_fifo <= 0;
-                            show_matrix_h <= fifo_out_data[2:0];
                             show_step <= 2;
                         end
-
                         // --- 获取宽度 ---
                         2: begin // 步骤2：检查FIFO并请求数�?
+                            read_fifo <= 0;
+                            show_matrix_h <= fifo_out_data[2:0];
+                            show_step <= 3;
+                        end
+                        3: begin // 步骤3：检查FIFO并请求数�?
                             if (!fifo_empty) begin
                                 read_fifo <= 1;
-                                show_step <= 3;
+                                show_step <= 4;
                             end
                         end
-                        3: begin // 步骤3：锁存宽度数�?
+                        4: begin 
+                            read_fifo <= 0;
+                            show_step <= 4;
+                        end
+                        5: begin // 步骤3：锁存宽度数�?
                             show_matrix_w <= fifo_out_data[2:0];
                             show_matrix_id <= 0; // 默认先显�? ID 0
-                            show_step <= 4;      // 跳转到发送换行符
+                            show_step <= 6;      // 跳转到发送换行符
                             read_fifo <= 0;
                         end
                         
                         // --- �?始显示流�? ---
-                        4: begin // 步骤4：发送换行符 (作为矩阵�?始标�?)
+                        6: begin // 步骤4：发送换行符 (作为矩阵�?始标�?)
                             tx_fifo_wr_en <= 1;
                             tx_fifo_wr_data <= 8'h0A; // ASCII Line Feed
                             show_row_count <= 0;
                             show_col_count <= 0;
-                            show_step <= 5;
+                            show_step <= 7;
                         end
-                        5: begin // 步骤5：发起读内存请求
-                            manager_rd_en <= 1;
-                            manager_rd_h <= show_matrix_h;
-                            manager_rd_w <= show_matrix_w;
-                            manager_rd_id <= show_matrix_id;
-                            manager_rd_row <= show_row_count;
-                            manager_rd_col <= show_col_count;
-                            show_step <= 8; // 跳转到等待内存数�?
+                        7: begin // 步骤5：发起读内存请求
+
+                                manager_rd_en <= 1;
+                                manager_rd_h <= show_matrix_h;
+                                manager_rd_w <= show_matrix_w;
+                                manager_rd_id <= show_matrix_id;
+                                manager_rd_row <= show_row_count;
+                                manager_rd_col <= show_col_count;
+                                show_step <= 8; // 跳转到等待内存数�?
+
                         end
                         // 7: begin // 步骤7：发送高4�? (Hex转ASCII)
                         //     tx_fifo_wr_en <= 1;
@@ -391,6 +410,7 @@ module top_controller #(
                         //         tx_fifo_wr_data <= manager_rd_data[7:4] - 10 + 8'h41;
                         //     show_step <= 8;
                         // end
+
                         8: begin // 步骤8：发送低4�? (Hex转ASCII)
                             tx_fifo_wr_en <= 1;
                             // if (manager_rd_data[3:0] <= 9)
@@ -409,17 +429,17 @@ module top_controller #(
                                 if (show_row_count == show_matrix_h - 1) begin
                                     if (show_matrix_id == 0) begin
                                         show_matrix_id <= 1; // 切换�? ID 1
-                                        show_step <= 4; // 回去发换行符，开始显示第二个矩阵
+                                        show_step <= 6; // 回去发换行符，开始显示第二个矩阵
                                     end else begin
                                         show_step <= 0; // 两个都显示完了，回到等待输入
                                     end
                                 end else begin
                                     show_row_count <= show_row_count + 1;
-                                    show_step <= 5; // 读下�?�?
+                                    show_step <= 7; // 读下�?�?
                                 end
                             end else begin
                                 show_col_count <= show_col_count + 1;
-                                show_step <= 5; // 读下�?�?
+                                show_step <= 7; // 读下�?�?
                             end
                         end
                     endcase
