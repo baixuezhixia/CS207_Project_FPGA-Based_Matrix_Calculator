@@ -24,7 +24,7 @@ module top_controller #(
     output reg input_flag,       // 输入完成标志：用于指示已完成矩阵输入    
     output reg [2:0] rx_matrix_w,             
     output fifo_empty,            // 输入 FIFO 空标�?
-    output reg [3:0] input_step, // 输入阶段的步骤计数器
+    output reg [3:0] show_step, // 输入阶段的步骤计数器
 
     // --- UART 接口 (连接 PC 串口) ---
     input wire rx,           // UART 接收引脚
@@ -105,7 +105,7 @@ module top_controller #(
     );
 
     wire read_tx_fifo;
-    assign read_tx_fifo =  ( ~tx_fifo_empty && ~tx_busy); // �?测发�?上升沿
+    assign read_tx_fifo =  ( ~tx_fifo_empty && ~tx_busy && ~tx_start_delayed); // �?测发�?上升沿
     // <--- 2. 增加�?个always块来产生延迟信号
     reg tx_start_delayed;
     always @(posedge clk or negedge rst_n) begin
@@ -202,7 +202,7 @@ module top_controller #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             input_flag <= 1'b0;
-        end else if (show_matrix_w == 2) begin
+        end else if (show_step == 8) begin
             input_flag <= 1'b1;
         end
         // 如果�?要清零，可以加一个else if (clear_flag) matrix_done_flag <= 1'b0;
@@ -211,8 +211,8 @@ module top_controller #(
     // ========================================================================
     // 8. 子状态机变量定义
     // ========================================================================
-    //reg [2:0] input_step; // 输入阶段的步骤计数器
-    reg [3:0] show_step;  // 显示阶段的步骤计数器
+    reg [3:0] input_step; // 输入阶段的步骤计数器
+    //reg [3:0] show_step;  // 显示阶段的步骤计数器
     
     // 输入阶段用的临时寄存�?
     reg [2:0] rx_matrix_h;
@@ -353,7 +353,7 @@ module top_controller #(
                         0: begin // 步骤0：检查FIFO并请求数�?
                             if (!fifo_empty) begin
                                 read_fifo <= 1;
-                                show_step <= 2;
+                                show_step <= 1;
                             end
                         end
                         1: begin // 步骤1：等待 (关键！)
@@ -374,7 +374,7 @@ module top_controller #(
                         end
                         4: begin 
                             read_fifo <= 0;
-                            show_step <= 4;
+                            show_step <= 5;
                         end
                         5: begin // 步骤3：锁存宽度数�?
                             show_matrix_w <= fifo_out_data[2:0];
@@ -400,7 +400,6 @@ module top_controller #(
                                 manager_rd_row <= show_row_count;
                                 manager_rd_col <= show_col_count;
                                 show_step <= 8; // 跳转到等待内存数�?
-
                         end
                         // 7: begin // 步骤7：发送高4�? (Hex转ASCII)
                         //     tx_fifo_wr_en <= 1;
