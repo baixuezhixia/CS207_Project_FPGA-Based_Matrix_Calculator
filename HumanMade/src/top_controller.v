@@ -399,7 +399,7 @@ module top_controller #(
                                 manager_rd_id <= show_matrix_id;
                                 manager_rd_row <= show_row_count;
                                 manager_rd_col <= show_col_count;
-                                show_step <= 8; // 跳转到等待内存数�?
+                                show_step <= 10; // 跳转到等待内存数�?
                         end
                         // 7: begin // 步骤7：发送高4�? (Hex转ASCII)
                         //     tx_fifo_wr_en <= 1;
@@ -409,6 +409,10 @@ module top_controller #(
                         //         tx_fifo_wr_data <= manager_rd_data[7:4] - 10 + 8'h41;
                         //     show_step <= 8;
                         // end
+                        10: begin // 步骤10：等待内存数据 (关键！)
+                            manager_rd_en <= 0;
+                            show_step <= 8;
+                        end
 
                         8: begin // 步骤8：发送低4�? (Hex转ASCII)
                             tx_fifo_wr_en <= 1;
