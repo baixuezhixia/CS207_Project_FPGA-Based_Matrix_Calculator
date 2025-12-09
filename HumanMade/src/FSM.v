@@ -42,6 +42,11 @@ parameter NUM_1 = 8'b0110_0000;
 parameter NUM_2 = 8'b1101_1010; 
 parameter NUM_3 = 8'b1111_0010; 
 parameter NUM_4 = 8'b0110_0110; 
+parameter NUM_5 = 8'b1011_0110; 
+parameter NUM_6 = 8'b1011_1110;
+parameter NUM_7 = 8'b1110_0000;
+parameter NUM_8 = 8'b1111_1110;
+parameter NUM_9 = 8'b1111_0110;
 
 
 // FSM 状态字符
