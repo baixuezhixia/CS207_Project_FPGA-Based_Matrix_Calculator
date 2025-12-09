@@ -18,20 +18,12 @@ module top_controller #(
     input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状�?�）
     output wire error_led,       // 错误指示灯：状�?�机进入 ERROR_STATE 时点�?
     output wire [7:0] seg_cs,    // 数码管片选信�?
-    output wire [7:0] seg_data,  // 数码管段选信号（显示当前状�?�数字）
-    // output tx_fifo_empty,
-    output reg matrix_done_flag, // 矩阵写入完成标志：用于指示内存管理器已完成矩阵写�?
-    output reg input_flag,       // 输入完成标志：用于指示已完成矩阵输入    
-    output reg [2:0] rx_matrix_w,             
-    output fifo_empty,            // 输入 FIFO 空标�?
-    output reg [3:0] where, // 输入阶段的步骤计数器
-    output reg zhenxiele,
+    output wire [7:0] seg_data,  // 数码管段选信号（显示当前状�?�数字）            
 
     // --- UART 接口 (连接 PC 串口) ---
     input wire rx,           // UART 接收引脚
     output wire tx           // UART 发�?�引�?
 );  
-    reg [3:0] show_step;
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
     wire rst_n;
     assign rst_n = ~rst;
@@ -148,6 +140,7 @@ module top_controller #(
     wire fifo_write_en = rx_done && is_digit;
 
     // 实例化输�? FIFO
+    wire fifo_empty; // 输入 FIFO 空标�?
     sync_fifo #(.BUF_SIZE(128), .BUF_WIDTH(8)) rx_fifo (
         .i_clk(clk), 
         .i_rst(rst_n), 
@@ -178,7 +171,6 @@ module top_controller #(
     reg [2:0] manager_wr_done_h, manager_wr_done_w; // 完成写入的矩阵尺�?
 
     // 实例化内存管理器
-    wire xiele; // TO BE DELETED!!!
     matrix_memory_manager mem_manager (
         .clk(clk), .rst_n(rst_n), .clear_all_data(1'b0),
         // 写接口连�?
@@ -188,48 +180,19 @@ module top_controller #(
         .rd_en(manager_rd_en), .rd_height(manager_rd_h), .rd_width(manager_rd_w),
         .rd_id(manager_rd_id), .rd_row(manager_rd_row), .rd_col(manager_rd_col), .rd_data(manager_rd_data),
         // 控制信号连接
-        .wr_matrix_done(manager_wr_matrix_done), .wr_done_height(manager_wr_done_h), .wr_done_width(manager_wr_done_w),
-        .xiele(xiele)
+        .wr_matrix_done(manager_wr_matrix_done), .wr_done_height(manager_wr_done_h), .wr_done_width(manager_wr_done_w)
     );
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            zhenxiele <= 1'b0;
-            where <= 4'b0000;
-        end else begin
-            if (xiele == 1) begin
-                zhenxiele <= 1'b1;
-            end
-        end
-    end
-    //reg matrix_done_flag;
 
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            matrix_done_flag <= 1'b0;
-        end else if (show_matrix_w == 2) begin
-            matrix_done_flag <= 1'b1;
-        end
-        // 如果�?要清零，可以加一个else if (clear_flag) matrix_done_flag <= 1'b0;
-    end
-
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            input_flag <= 1'b0;
-        end else if (show_step == 8) begin
-            input_flag <= 1'b1;
-        end
-        // 如果�?要清零，可以加一个else if (clear_flag) matrix_done_flag <= 1'b0;
-    end
 
     // ========================================================================
     // 8. 子状态机变量定义
     // ========================================================================
     reg [3:0] input_step; // 输入阶段的步骤计数器
-    //reg [3:0] show_step;  // 显示阶段的步骤计数器
+    reg [3:0] show_step;  // 显示阶段的步骤计数器
     
     // 输入阶段用的临时寄存�?
     reg [2:0] rx_matrix_h;
-    // reg [2:0] rx_matrix_w;  # 暂时移除
+    reg [2:0] rx_matrix_w; 
     reg [2:0] rx_row_count, rx_col_count;
     
     // 显示阶段用的临时寄存�?

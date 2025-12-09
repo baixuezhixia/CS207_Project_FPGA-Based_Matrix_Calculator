@@ -21,8 +21,7 @@ module matrix_memory #(
     input wire [DATA_WIDTH-1:0] data_in,
 
     // Data output
-    output reg [DATA_WIDTH-1:0] data_out,
-    output wire xiele
+    output reg [DATA_WIDTH-1:0] data_out
 );
 
     // Memory array
@@ -66,31 +65,5 @@ module matrix_memory #(
     //         end
     //     end
     // end
-
-
-
-    reg [ADDRESS_WIDTH-1:0] scan_ptr;
-    reg xiele_flag;
-
-    always @(posedge clk or posedge reset) begin
-        if (reset) begin
-            scan_ptr <= 0;
-            xiele_flag <= 1'b0;
-        end else begin
-            // 每周期扫描一个位�?
-            if (memory[scan_ptr] != {DATA_WIDTH{1'b0}})
-                xiele_flag <= 1'b1;
-            else if (scan_ptr == MEMORY_DEPTH-1)
-                xiele_flag <= 1'b0; // 扫完�?轮且全为0则清�?
-
-            // 指针递增
-            if (scan_ptr == MEMORY_DEPTH-1)
-                scan_ptr <= 0;
-            else
-                scan_ptr <= scan_ptr + 1;
-        end
-    end
-
-    assign xiele = xiele_flag;
 
 endmodule
