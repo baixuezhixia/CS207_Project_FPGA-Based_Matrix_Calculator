@@ -5,7 +5,7 @@
 *******************************************************************************/
 module matrix_memory #(
     parameter DATA_WIDTH = 8,
-    parameter MEMORY_DEPTH = 256, // 总存储深度，例如 128 �?? 8-bit �??
+    parameter MEMORY_DEPTH = 256, // 总存储深度，例如 128 × 8-bit 存储单元
     // 计算地址位宽: $clog2(MEMORY_DEPTH)
     parameter ADDRESS_WIDTH = 8  // log2(128) = 7
 )(

@@ -1,75 +1,74 @@
 /*******************************************************************************
 * Top-Level Controller (Annotated Version)
-* 顶层控制器：负责协调 UART 输入输出、状态机跳转以及内存读写�?
+* 顶层控制器：负责协调 UART 输入输出、状态机跳转以及内存读写等功能
 *******************************************************************************/
 module top_controller #(
-    parameter MAX_MATRIX_SIZE = 32, // �?大矩阵尺寸参数（目前主要用于定义位宽，实际�?�辑中限制为5x5�?
-    parameter DATA_WIDTH = 4,       // 数据位宽（注意：实际内存用的�?8位，这里参数主要用于兼容旧模块）
+    parameter MAX_MATRIX_SIZE = 32, // 最大矩阵尺寸参数（目前主要用于定义位宽，实际逻辑中限制为 5x5）
+    parameter DATA_WIDTH = 4,       // 数据位宽（注意：实际内存使用 8 位，这里参数主要用于兼容旧模块）
     parameter MATRIX_COUNT = 4,     // 矩阵数量参数
     parameter SCALAR_WIDTH = 4      // 标量位宽
 )(
     // --- 系统信号 ---
     input wire clk,          // 系统时钟 (100MHz)
-    input wire rst,          // 复位信号 (高电平有效，EGO1板载按钮通常是按下为�?)
+    input wire rst,          // 复位信号 (高电平有效，EGO1 板载按钮通常为按下高电平)
     
     // --- FSM 控制接口 (连接板载�?关和按钮) ---
-    input wire [1:0] func_sw,    // 功能选择拨码�?00=Input, 01=Gen, 10=Show, 11=Calc
-    input wire [2:0] op_sw,      // 运算类型拨码：用�? Calc 阶段选择加法、乘法等
-    input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状�?�）
-    output wire error_led,       // 错误指示灯：状�?�机进入 ERROR_STATE 时点�?
-    output wire [7:0] seg_cs,    // 数码管片选信�?
-    output wire [7:0] seg_data,  // 数码管段选信号（显示当前状�?�数字）            
+    input wire [1:0] func_sw,    // 功能选择拨码：00=Input, 01=Gen, 10=Show, 11=Calc
+    input wire [2:0] op_sw,      // 运算类型拨码：用于 Calc 阶段选择加法、乘法等
+    input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状态）
+    output wire error_led,       // 错误指示灯：状态机进入 ERROR_STATE 时点亮
+    output wire [7:0] seg_cs,    // 数码管片选信号
+    output wire [7:0] seg_data,  // 数码管段选信号（显示当前状态数字）            
 
     // --- UART 接口 (连接 PC 串口) ---
     input wire rx,           // UART 接收引脚
-    output wire tx           // UART 发�?�引�?
+    output wire tx           // UART 发送引脚
 );  
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
     wire rst_n;
     assign rst_n = ~rst;
 
     // ========================================================================
-    // 1. 状�?�机定义 (FSM States)
+    // 1. 状态机定义 (FSM States)
     // ========================================================================
-    // 定义主状态机的状态编码，�? CircuitFSM 模块保持�?�?
+    // 定义主状态机的状态编码，与 CircuitFSM 模块保持一致
     parameter   IDLE        = 4'd0, // 空闲
-                MENU        = 4'd1, // 菜单（等待�?�择功能�?
+                MENU        = 4'd1, // 菜单（等待选择功能）
                 MATRIX_INPUT = 4'd2, // 矩阵输入模式
                 MATRIX_GEN  = 4'd3, // 矩阵生成模式
                 MATRIX_SHOW = 4'd4, // 矩阵显示模式
                 OP_SELECT   = 4'd5, // 运算选择
-                OPRAND_SELECT = 4'd6, // 操作数�?�择
-                CALC        = 4'd7, // 计算�?
-                ERROR_STATE = 4'd8, // 错误状�??
-                FINISH      = 4'd9; // 完成状�??
+                OPRAND_SELECT = 4'd6, // 操作数选择
+                CALC        = 4'd7, // 计算
+                ERROR_STATE = 4'd8, // 错误状态
+                FINISH      = 4'd9; // 完成状态
 
     // ========================================================================
-    // 2. 实例化主状�?�机 (CircuitFSM)
+    // 2. 实例化主状态机 (CircuitFSM)
     // ========================================================================
     // 这个模块负责处理按键消抖、数码管显示以及主状态的跳转
-    wire [3:0] fsm_state;       // 当前主状�?
-    wire [2:0] operation_type;  // 当前选择的运算类�?
+    wire [3:0] fsm_state;       // 当前主状态
+    wire [2:0] operation_type;  // 当前选择的运算类别
     CircuitFSM fsm_inst (
         .clk(clk), 
         .rst(rst), 
-        .force_error(1'b0),     // 暂时不强制报�?
-        .func_sw(func_sw),      // 连接拨码�?�?
+        .force_error(1'b0),     // 暂时不强制报错
+        .func_sw(func_sw),      // 连接拨码开关
         .confirm_btn(confirm_btn), // 连接确认按钮
         .op_type_sw(op_sw),     // 连接运算拨码
-        .error_led(error_led),  // 输出错误LED
-        .seg_data(seg_data),    // 输出数码管段�?
-        .seg_cs(seg_cs),        // 输出数码管片�?
-        .state_out(fsm_state),  // 输出当前状�?�给 top_controller 使用
+        .error_led(error_led),  // 输出错误 LED
+        .seg_data(seg_data),    // 输出数码管段选
+        .seg_cs(seg_cs),        // 输出数码管片选
+        .state_out(fsm_state),  // 输出当前状态供 top_controller 使用
         .operation_type_out(operation_type) // 输出运算类型
     );
 
     // ========================================================================
     // 3. UART 接收模块 (UART RX)
     // ========================================================================
-    // 负责将串行数据转为并�? 8-bit 数据
-    wire [7:0] rx_data; // 接收到的 8 位数�?
-    wire rx_done;       // 接收完成脉冲（一个时钟周期高电平�?
-    uart_rx #(.CLK_FREQ(100_000_000), .BAUD_RATE(115200)) uart_rx_inst (
+    // 负责将串行数据转为并行 8-bit 数据
+    wire [7:0] rx_data; // 接收到的 8 位数据
+    wire rx_done;       // 接收完成脉冲（一个时钟周期高电平）    uart_rx #(.CLK_FREQ(100_000_000), .BAUD_RATE(115200)) uart_rx_inst (
         .clk(clk), 
         .rst_n(rst_n), 
         .rx(rx), 
@@ -78,14 +77,14 @@ module top_controller #(
     );
 
     // ========================================================================
-    // 4. UART 发�?�模�? (UART TX)
+    // 4. UART 发送模块 (UART TX)
     // ========================================================================
-    // 负责将并�? 8-bit 数据转为串行发�??
-    wire tx_fifo_empty;         // 发�?? FIFO 空标�? ！！！！！！！！！！！！
-    wire [7:0] tx_fifo_rd_data; // �? FIFO 读出的准备发送的数据
-    reg tx_fifo_wr_en;          // 写使能：我们控制这个信号把数据放�? FIFO
+    // 负责将并行 8-bit 数据转为串行发送
+    wire tx_fifo_empty;         // 发送 FIFO 空标志
+    wire [7:0] tx_fifo_rd_data; // 从 FIFO 读出的准备发送的数据
+    reg tx_fifo_wr_en;          // 写使能：我们控制这个信号把数据放入 FIFO
     reg [7:0] tx_fifo_wr_data;  // 写数据：我们要发送的数据内容
-    wire tx_busy;               // UART 忙标�?
+    wire tx_busy;               // UART 忙标志
 
     // 实例�? UART 发�?�驱�?
     uart_tx #(.CLK_FREQ(100_000_000), .BAUD_RATE(115200)) uart_tx_inst (
@@ -99,8 +98,8 @@ module top_controller #(
     );
 
     wire read_tx_fifo;
-    assign read_tx_fifo =  ( ~tx_fifo_empty && ~tx_busy && ~tx_start_delayed); // �?测发�?上升沿
-    // <--- 2. 增加�?个always块来产生延迟信号
+    assign read_tx_fifo =  ( ~tx_fifo_empty && ~tx_busy && ~tx_start_delayed); // 检测发送触发上升沿
+    // <--- 2. 增加一个 always 块来产生延迟信号
     reg tx_start_delayed;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n)
@@ -114,33 +113,32 @@ module top_controller #(
         .i_clk(clk), 
         .i_rst(rst_n), 
         .i_w_en(tx_fifo_wr_en), // 写端口由我们的状态机控制
-        // 读端口由 UART 状�?�控制：UART 空闲�? FIFO 有数时自动读
+        // 读端口由 UART 状态控制：UART 空闲且 FIFO 有数据时自动读
         .i_r_en(read_tx_fifo), 
         .i_data(tx_fifo_wr_data), 
         .o_data(tx_fifo_rd_data), 
         .o_buf_empty(tx_fifo_empty), 
-        .o_buf_full() // 暂时不处理满标志，假设发送�?�度够快或数据量不大
+        .o_buf_full() // 暂时不处理满标志，假设发送速度够快或数据量不大
     );
 
     // ========================================================================
     // 5. 输入处理逻辑 (Input Filtering & FIFO)
     // ========================================================================
-    // 这一块非常关键：负责过滤掉空格�?�换行等非数字字符，只把纯数字存�? FIFO
-    // wire fifo_empty;            // 输入 FIFO 空标�?
-    wire [7:0] fifo_out_data;   // 从输�? FIFO 读出的数据（ASCII码）
-    reg read_fifo;              // 读使能：我们的状态机控制这个信号来取�?
+    // 这一块非常关键：负责过滤掉空格和换行等非数字字符，只把纯数字存入 FIFO
+    wire [7:0] fifo_out_data;   // 从输入 FIFO 读出的数据（ASCII 码）
+    reg read_fifo;              // 读使能：我们的状态机控制这个信号来取数
     
     // 判断接收到的字符是否为数�? '0'-'9' (ASCII 0x30-0x39)
     wire is_digit;
     assign is_digit = (rx_data >= 8'h30) && (rx_data <= 8'h39);
     wire [7:0] translated_num;
-    assign translated_num = rx_data - 8'h30; // 转换为数�? (ASCII '0' -> 0)
+    assign translated_num = rx_data - 8'h30; // 转换为数字 (ASCII '0' -> 0)
     
     // 写使能�?�辑：只有当 UART 接收完成 (rx_done) �? 是数�? (is_digit) 时才写入
     wire fifo_write_en = rx_done && is_digit;
 
     // 实例化输�? FIFO
-    wire fifo_empty; // 输入 FIFO 空标�?
+    wire fifo_empty; // 输入 FIFO 空标志
     sync_fifo #(.BUF_SIZE(128), .BUF_WIDTH(8)) rx_fifo (
         .i_clk(clk), 
         .i_rst(rst_n), 
@@ -153,30 +151,30 @@ module top_controller #(
     );
 
     // ========================================================================
-    // 6. ASCII 转整数模�?
+    // 6. ASCII 转整数模块
     // ========================================================================
     // �? FIFO 读出�? ASCII �? (�? 0x35) 转换�? 4 位整�? (�? 4'd5)
 
     // ========================================================================
-    // 7. 内存管理器接�? (Memory Manager Interface)
+    // 7. 内存管理器接口 (Memory Manager Interface)
     // ========================================================================
-    // 定义连接�? memory_manager 的所有信�?
-    wire [7:0] manager_rd_data; // 读出的数�?
+    // 定义连接到 memory_manager 的所有信号
+    wire [7:0] manager_rd_data; // 读出的数据
     reg manager_wr_en, manager_rd_en; // 读写使能
     reg [2:0] manager_wr_h, manager_wr_w, manager_rd_h, manager_rd_w; // 读写尺寸
     reg [2:0] manager_wr_row, manager_wr_col, manager_rd_row, manager_rd_col; // 读写坐标
     reg [7:0] manager_wr_data; // 写入的数�?
-    reg manager_rd_id; // 读取�? ID (0 �? 1)
+    reg manager_rd_id; // 读取矩阵 ID (0 或 1)
     reg manager_wr_matrix_done; // 写入完成信号（用于翻转内部指针）
-    reg [2:0] manager_wr_done_h, manager_wr_done_w; // 完成写入的矩阵尺�?
+    reg [2:0] manager_wr_done_h, manager_wr_done_w; // 完成写入的矩阵尺寸
 
     // 实例化内存管理器
     matrix_memory_manager mem_manager (
         .clk(clk), .rst_n(rst_n), .clear_all_data(1'b0),
-        // 写接口连�?
+        // 写接口连接
         .wr_en(manager_wr_en), .wr_height(manager_wr_h), .wr_width(manager_wr_w),
         .wr_row(manager_wr_row), .wr_col(manager_wr_col), .wr_data(manager_wr_data),
-        // 读接口连�?
+        // 读接口连接
         .rd_en(manager_rd_en), .rd_height(manager_rd_h), .rd_width(manager_rd_w),
         .rd_id(manager_rd_id), .rd_row(manager_rd_row), .rd_col(manager_rd_col), .rd_data(manager_rd_data),
         // 控制信号连接
@@ -201,7 +199,7 @@ module top_controller #(
     reg [2:0] show_row_count, show_col_count;
 
     // ========================================================================
-    // 9. 主�?�辑 (Main Always Block)
+    // 9. 主逻辑 (Main Always Block)
     // ========================================================================
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -222,9 +220,9 @@ module top_controller #(
             show_matrix_id <= 0;
             show_row_count <= 0; show_col_count <= 0;
         end else begin
-            // --- 默认逻辑：脉冲信号自动归�? ---
-            // 这些信号只需要维持一个周期高电平，所以默认设�?0
-            // 如果状�?�机里置1了，会在当前周期有效，下�?周期自动变回0
+            // --- 默认逻辑：脉冲信号自动归零 ---
+            // 这些信号只需要维持一个周期高电平，所以默认设为 0
+            // 如果状态机里置 1 了，会在当前周期有效，下个周期自动变回 0
             read_fifo <= 0;
             tx_fifo_wr_en <= 0;
             manager_wr_en <= 0;
@@ -233,7 +231,7 @@ module top_controller #(
 
             // 根据主状态机 (fsm_state) 进行分支
             case (fsm_state)
-                // 如果在菜单或空闲，重置子状�?�机步骤
+                // 如果在菜单或空闲，重置子状态机步骤
                 IDLE, MENU: begin
                     input_step <= 0;
                     show_step <= 0;
@@ -280,12 +278,12 @@ module top_controller #(
 
                         // --- 循环获取矩阵元素 ---
                         7: begin
-                            manager_wr_en <= 0; // 确保写使能初始为0
+                            manager_wr_en <= 0; // 确保写使能初始为 0
                             if (!fifo_empty) begin
                                 read_fifo <= 1;     // 2. 等待 (关键！)
                                 input_step <= 9;
                             end else begin
-                                read_fifo <= 0; // 保持读使能为0，等待数据到来
+                                read_fifo <= 0; // 保持读使能为 0，等待数据到来
                                 input_step <= 7; // 保持在此步，继续等待
                             end
                         end
@@ -322,7 +320,7 @@ module top_controller #(
             end
 
                 // ============================================================
-                // MATRIX SHOW 逻辑 (已修复FIFO读取延迟问题)
+                // MATRIX SHOW 逻辑 (已修复 FIFO 读取延迟问题)
                 // ============================================================
                 MATRIX_SHOW: begin
                     // 状�?�机重新设计：偶数步发起读请求，奇数步锁存数�?
@@ -372,7 +370,7 @@ module top_controller #(
                         7: begin // 步骤5：发起读内存请求
 
                                 manager_rd_en <= 1;
-                                manager_rd_h <= show_matrix_h; //here???????????????
+                                manager_rd_h <= show_matrix_h; // 指定读取矩阵高度
                                 manager_rd_w <= show_matrix_w;
                                 manager_rd_id <= show_matrix_id;
                                 manager_rd_row <= show_row_count;
