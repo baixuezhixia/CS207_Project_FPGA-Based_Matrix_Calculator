@@ -24,12 +24,14 @@ module top_controller #(
     output reg input_flag,       // 输入完成标志：用于指示已完成矩阵输入    
     output reg [2:0] rx_matrix_w,             
     output fifo_empty,            // 输入 FIFO 空标�?
-    output reg [3:0] show_step, // 输入阶段的步骤计数器
+    output reg [3:0] where, // 输入阶段的步骤计数器
+    output reg zhenxiele,
 
     // --- UART 接口 (连接 PC 串口) ---
     input wire rx,           // UART 接收引脚
     output wire tx           // UART 发�?�引�?
 );  
+    reg [3:0] show_step;
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
     wire rst_n;
     assign rst_n = ~rst;
@@ -176,6 +178,7 @@ module top_controller #(
     reg [2:0] manager_wr_done_h, manager_wr_done_w; // 完成写入的矩阵尺�?
 
     // 实例化内存管理器
+    wire xiele; // TO BE DELETED!!!
     matrix_memory_manager mem_manager (
         .clk(clk), .rst_n(rst_n), .clear_all_data(1'b0),
         // 写接口连�?
@@ -185,9 +188,19 @@ module top_controller #(
         .rd_en(manager_rd_en), .rd_height(manager_rd_h), .rd_width(manager_rd_w),
         .rd_id(manager_rd_id), .rd_row(manager_rd_row), .rd_col(manager_rd_col), .rd_data(manager_rd_data),
         // 控制信号连接
-        .wr_matrix_done(manager_wr_matrix_done), .wr_done_height(manager_wr_done_h), .wr_done_width(manager_wr_done_w)
+        .wr_matrix_done(manager_wr_matrix_done), .wr_done_height(manager_wr_done_h), .wr_done_width(manager_wr_done_w),
+        .xiele(xiele)
     );
-
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            zhenxiele <= 1'b0;
+            where <= 4'b0000;
+        end else begin
+            if (xiele == 1) begin
+                zhenxiele <= 1'b1;
+            end
+        end
+    end
     //reg matrix_done_flag;
 
     always @(posedge clk or negedge rst_n) begin
@@ -267,6 +280,7 @@ module top_controller #(
                     case (input_step)
                         // --- 获取高度 ---
                         0: begin 
+                            manager_wr_en <= 0; // 确保写使能初始为0
                             if (!fifo_empty) begin
                                 read_fifo <= 1; // 1. 请求
                                 input_step <= 1;
@@ -303,9 +317,10 @@ module top_controller #(
 
                         // --- 循环获取矩阵元素 ---
                         7: begin
+                            manager_wr_en <= 0; // 确保写使能初始为0
                             if (!fifo_empty) begin
                                 read_fifo <= 1;     // 2. 等待 (关键！)
-                                input_step <= 8;
+                                input_step <= 9;
                             end else begin
                                 read_fifo <= 0; // 保持读使能为0，等待数据到来
                                 input_step <= 7; // 保持在此步，继续等待
@@ -394,7 +409,7 @@ module top_controller #(
                         7: begin // 步骤5：发起读内存请求
 
                                 manager_rd_en <= 1;
-                                manager_rd_h <= show_matrix_h;
+                                manager_rd_h <= show_matrix_h; //here???????????????
                                 manager_rd_w <= show_matrix_w;
                                 manager_rd_id <= show_matrix_id;
                                 manager_rd_row <= show_row_count;
@@ -416,11 +431,7 @@ module top_controller #(
 
                         8: begin // 步骤8：发送低4�? (Hex转ASCII)
                             tx_fifo_wr_en <= 1;
-                            // if (manager_rd_data[3:0] <= 9)
-                            //     tx_fifo_wr_data <= manager_rd_data[3:0] + 8'h30;
-                            // else
-                            //     tx_fifo_wr_data <= manager_rd_data[3:0] - 10 + 8'h41;
-                            tx_fifo_wr_data <= manager_rd_data + 8'h30; // 直接发送数�? ASCII
+                            tx_fifo_wr_data <= manager_rd_data + 8'h30; 
                             show_step <= 9;
                         end
                         9: begin // 步骤9：发送空格并判断循环

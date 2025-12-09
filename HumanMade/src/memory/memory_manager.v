@@ -1,17 +1,17 @@
 // ### 如何使用这个模块
 
-// 1.  **写入�?个完整的矩阵**:
-//     *   �? `wr_height` �? `wr_width` 设置为你要写入的矩阵的尺寸（例如 3 �? 2）�??
-//     *   使用循环，依次将 `wr_row`, `wr_col`, �? `wr_data` 设置为每个元素的值，并在每个时钟周期拉高 `wr_en`�?
-//     *   当整个矩阵（例如 3x2=6 个元素）都写入完毕后，在下一个时钟周期，�? `wr_matrix_done` 拉高，同时将 `wr_done_height` �? `wr_done_width` 设置为刚刚完成的矩阵的尺寸（3 �? 2）�?�这将使对应尺寸组的内部写指针翻转，准备覆盖下一个最旧的矩阵�?
+// 1.  **写入�??个完整的矩阵**:
+//     *   �?? `wr_height` �?? `wr_width` 设置为你要写入的矩阵的尺寸（例如 3 �?? 2）�??
+//     *   使用循环，依次将 `wr_row`, `wr_col`, �?? `wr_data` 设置为每个元素的值，并在每个时钟周期拉高 `wr_en`�??
+//     *   当整个矩阵（例如 3x2=6 个元素）都写入完毕后，在下一个时钟周期，�?? `wr_matrix_done` 拉高，同时将 `wr_done_height` �?? `wr_done_width` 设置为刚刚完成的矩阵的尺寸（3 �?? 2）�?�这将使对应尺寸组的内部写指针翻转，准备覆盖下一个最旧的矩阵�??
 
-// 2.  **读取�?个元�?**:
-//     *   �? `rd_height` �? `rd_width` 设置为目标矩阵的尺寸�?
-//     *   �? `rd_id` 设置为你要读取的矩阵在该尺寸组内的ID�?0代表第一个，1代表第二个）�?
-//     *   �? `rd_row` �? `rd_col` 设置为目标元素的行列�?
-//     *   拉高 `rd_en`，下�?个时钟周�? `rd_data` 端口就会输出读取到的数据�?
+// 2.  **读取�??个元�??**:
+//     *   �?? `rd_height` �?? `rd_width` 设置为目标矩阵的尺寸�??
+//     *   �?? `rd_id` 设置为你要读取的矩阵在该尺寸组内的ID�??0代表第一个，1代表第二个）�??
+//     *   �?? `rd_row` �?? `rd_col` 设置为目标元素的行列�??
+//     *   拉高 `rd_en`，下�??个时钟周�?? `rd_data` 端口就会输出读取到的数据�??
 
-// 这个设计将所有复杂的管理逻辑都封装好了，对外提供了清晰�?�简单的接口，完美满足了你的�?求�??
+// 这个设计将所有复杂的管理逻辑都封装好了，对外提供了清晰�?�简单的接口，完美满足了你的�??求�??
 
 
 module matrix_memory_manager (
@@ -41,7 +41,8 @@ module matrix_memory_manager (
     // Signal to advance the write pointer for a given size group after a matrix is fully written
     input wire wr_matrix_done, 
     input wire [2:0] wr_done_height,
-    input wire [2:0] wr_done_width
+    input wire [2:0] wr_done_width,
+    output wire xiele
 );
 
     //================================================================
@@ -70,7 +71,8 @@ module matrix_memory_manager (
         .data_in(wr_data),
         .data_out(mem_rd_data),
         .write_enable(mem_wr_en),
-        .read_enable(rd_en)
+        .read_enable(rd_en),
+        .xiele(xiele)
     );
 
     assign rd_data = mem_rd_data;
