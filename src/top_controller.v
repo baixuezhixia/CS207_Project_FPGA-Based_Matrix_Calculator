@@ -15,6 +15,7 @@ module top_controller #(
     // --- FSM 控制接口 (连接板载�???关和按钮) ---
     input wire [1:0] func_sw,    // 功能选择拨码�??00=Input, 01=Gen, 10=Show, 11=Calc
     input wire [2:0] op_sw,      // 运算类型拨码：用�?? Calc 阶段选择加法、乘法等
+    input wire [1:0] matrix_num,
     input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状�?�）
     output wire error_led,       // 错误指示灯：状�?�机进入 ERROR_STATE 时点�??
     output wire [7:0] seg_cs,    // 数码管片选信�??
@@ -176,7 +177,7 @@ module top_controller #(
     reg [2:0] manager_wr_h, manager_wr_w, manager_rd_h, manager_rd_w; // 读写尺寸
     reg [2:0] manager_wr_row, manager_wr_col, manager_rd_row, manager_rd_col; // 读写坐标
     reg [7:0] manager_wr_data; // 写入的数�???
-    reg manager_rd_id; // 读取矩阵 ID (0 �?? 1)
+    reg [1:0] manager_rd_id; // 读取矩阵 ID (0 �?? 1)
     reg manager_wr_matrix_done; // 写入完成信号（用于翻转内部指针）
     reg [2:0] manager_wr_done_h, manager_wr_done_w; // 完成写入的矩阵尺�??
 
@@ -190,7 +191,8 @@ module top_controller #(
         .rd_en(manager_rd_en), .rd_height(manager_rd_h), .rd_width(manager_rd_w),
         .rd_id(manager_rd_id), .rd_row(manager_rd_row), .rd_col(manager_rd_col), .rd_data(manager_rd_data),
         // 控制信号连接
-        .wr_matrix_done(manager_wr_matrix_done), .wr_done_height(manager_wr_done_h), .wr_done_width(manager_wr_done_w)
+        .wr_matrix_done(manager_wr_matrix_done), .wr_done_height(manager_wr_done_h), .wr_done_width(manager_wr_done_w),
+        .active_slot_num(matrix_num)
     );
 
 
@@ -423,28 +425,23 @@ module top_controller #(
                             show_step <= 7;
                         end
                         7: begin // 步骤5：发起读内存请求
+                            tx_fifo_wr_en <= 1;
+                            tx_fifo_wr_data <= show_matrix_id + 8'h30; // ASCII Line Feed
 
-                                manager_rd_en <= 1;
-                                manager_rd_h <= show_matrix_h; // 指定读取矩阵高度
-                                manager_rd_w <= show_matrix_w;
-                                manager_rd_id <= show_matrix_id;
-                                manager_rd_row <= show_row_count;
-                                manager_rd_col <= show_col_count;
-                                show_step <= 10; // 跳转到等待内存数�???
+                            manager_rd_en <= 1;
+                            manager_rd_h <= show_matrix_h; // 指定读取矩阵高度
+                            manager_rd_w <= show_matrix_w;
+                            manager_rd_id <= show_matrix_id;
+                            manager_rd_row <= show_row_count;
+                            manager_rd_col <= show_col_count;
+                            show_step <= 10; // 跳转到等待内存数�???
                         end
-                        // 7: begin // 步骤7：发送高4�??? (Hex转ASCII)
-                        //     tx_fifo_wr_en <= 1;
-                        //     if (manager_rd_data[7:4] <= 9)
-                        //         tx_fifo_wr_data <= manager_rd_data[7:4] + 8'h30;
-                        //     else
-                        //         tx_fifo_wr_data <= manager_rd_data[7:4] - 10 + 8'h41;
-                        //     show_step <= 8;
-                        // end
                         10: begin // 步骤10：等待内存数�?? (关键�??)
+                            tx_fifo_wr_en <= 1;
+                            tx_fifo_wr_data <= 8'h0A; // ASCII Line Feed
                             manager_rd_en <= 0;
                             show_step <= 8;
                         end
-
                         8: begin // 步骤8：发送低4�??? (Hex转ASCII)
                             tx_fifo_wr_en <= 1;
                             tx_fifo_wr_data <= manager_rd_data + 8'h30; 
@@ -457,8 +454,8 @@ module top_controller #(
                             if (show_col_count == show_matrix_w - 1) begin
                                 show_col_count <= 0;
                                 if (show_row_count == show_matrix_h - 1) begin
-                                    if (show_matrix_id == 0) begin
-                                        show_matrix_id <= 1; // 切换�??? ID 1
+                                    if (show_matrix_id != matrix_num) begin
+                                        show_matrix_id <= show_matrix_id+1; // 切换�??? ID 1
                                         show_step <= 6; // 回去发换行符，开始显示第二个矩阵
                                     end else begin
                                         show_step <= 0; // 两个都显示完了，回到等待输入
