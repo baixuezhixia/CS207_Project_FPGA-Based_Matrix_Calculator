@@ -243,6 +243,11 @@ module top_controller #(
     reg [2:0] trans_matrix_w;
     reg [2:0] trans_row, trans_col;
 
+    // 卷积
+    reg[3:0] conv_step_outer;
+    reg[3:0] conv_step_inner;
+    reg[3:0] trans_step;
+
     // ========================================================================
     // 9. 主逻辑 (Main Always Block)
     // ========================================================================
