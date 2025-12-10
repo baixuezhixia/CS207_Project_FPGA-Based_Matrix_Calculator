@@ -80,7 +80,6 @@ module matrix_memory_manager #(
 
     // Function to get the base address for a given size group
     function [ADDR_WIDTH-1:0] get_group_base_addr;
-        input [1:0] slot_num;
         input [2:0] h, w;
         integer i, j;
         reg [ADDR_WIDTH-1:0] base;
@@ -90,7 +89,7 @@ module matrix_memory_manager #(
             for (i = 1; i <= 5; i = i + 1) begin
                 for (j = 1; j <= 5; j = j + 1) begin
                     if ((i < h) || (i == h && j < w)) begin
-                        base = base + ((slot_num+1) * i * j); // Each group stores 2 matrices
+                        base = base + ((MAX_MATRIX_NUM) * i * j); // Each group stores 2 matrices
                     end
                 end
             end
@@ -121,7 +120,11 @@ module matrix_memory_manager #(
             // When a matrix of size (wr_done_height, wr_done_width) is finished,
             // advance the corresponding pointer to implement FIFO overwrite.
             if (wr_done_height > 0 && wr_done_height <= 5 && wr_done_width > 0 && wr_done_width <= 5) begin
-                fifo_ptr[wr_done_height-1][wr_done_width-1] <= (fifo_ptr[wr_done_height-1][wr_done_width-1] + 1) % (active_slot_num+1);
+                if (fifo_ptr[wr_done_height-1][wr_done_width-1] == active_slot_num)
+                    fifo_ptr[wr_done_height-1][wr_done_width-1] <= 0;
+                else
+                    fifo_ptr[wr_done_height-1][wr_done_width-1] <=
+                        fifo_ptr[wr_done_height-1][wr_done_width-1] + 1'b1;
             end
         end
     end
@@ -144,7 +147,7 @@ module matrix_memory_manager #(
 
         if (wr_en) begin
             // 1. Get the base address of the size group
-            wr_base_addr = get_group_base_addr(active_slot_num, current_wr_h, current_wr_w);
+            wr_base_addr = get_group_base_addr( current_wr_h, current_wr_w);
             
             // 2. Add offset for the slot selected by the FIFO pointer
             wr_base_addr = wr_base_addr + (fifo_ptr[current_wr_h-1][current_wr_w-1] * current_wr_h * current_wr_w);
@@ -162,7 +165,7 @@ module matrix_memory_manager #(
             current_rd_w = (rd_width > 0 && rd_width <= 5) ? rd_width : 1;
 
             // 1. Get base address of the size group
-            rd_base_addr = get_group_base_addr(active_slot_num, current_rd_h, current_rd_w);
+            rd_base_addr = get_group_base_addr(current_rd_h, current_rd_w);
             
             // 2. Add offset for the requested ID (0 or 1)
             rd_base_addr = rd_base_addr + (rd_id * current_rd_h * current_rd_w);

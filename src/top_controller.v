@@ -16,6 +16,7 @@ module top_controller #(
     input wire [1:0] func_sw,    // 功能选择拨码�??00=Input, 01=Gen, 10=Show, 11=Calc
     input wire [2:0] op_sw,      // 运算类型拨码：用�?? Calc 阶段选择加法、乘法等
     input wire [1:0] matrix_num,
+    input wire clear_data,
     input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状�?�）
     output wire error_led,       // 错误指示灯：状�?�机进入 ERROR_STATE 时点�??
     output wire [7:0] seg_cs,    // 数码管片选信�??
@@ -29,6 +30,17 @@ module top_controller #(
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
     wire rst_n;
     assign rst_n = ~rst;
+    // reg [1:0] matrix_num;
+    // always @(posedge clk) begin
+    // matrix_num <= 2'b11;
+    // end
+    reg [1:0] matrix_num_reg;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            matrix_num_reg <= 2'b11;      // 你想默认支持的 slot 数
+        else
+            matrix_num_reg <= matrix_num; // 打一拍的拨码值
+    end
 
     // ========================================================================
     // 1. 状�?�机定义 (FSM States)
@@ -122,7 +134,7 @@ module top_controller #(
     end
 
     // 实例化发�??? FIFO (缓冲我们要发的数�???)
-    sync_fifo #(.BUF_SIZE(128), .BUF_WIDTH(8)) tx_fifo (
+    sync_fifo #(.BUF_SIZE(512), .CNT_WIDTH(10), .BUF_WIDTH(8)) tx_fifo (
         .i_clk(clk), 
         .i_rst(rst_n), 
         .i_w_en(tx_fifo_wr_en), // 写端口由我们的状态机控制
@@ -152,7 +164,7 @@ module top_controller #(
 
     // 实例化输�??? FIFO
     wire fifo_empty; // 输入 FIFO 空标�??
-    sync_fifo #(.BUF_SIZE(128), .BUF_WIDTH(8)) rx_fifo (
+    sync_fifo #(.BUF_SIZE(128), .BUF_WIDTH(8), .CNT_WIDTH(8)) rx_fifo (
         .i_clk(clk), 
         .i_rst(rst_n), 
         .i_w_en(fifo_write_en), // 自动过滤写入
@@ -183,7 +195,7 @@ module top_controller #(
 
     // 实例化内存管理器
     matrix_memory_manager mem_manager (
-        .clk(clk), .rst_n(rst_n), .clear_all_data(1'b0),
+        .clk(clk), .rst_n(rst_n), .clear_all_data(clear_data),
         // 写接口连�??
         .wr_en(manager_wr_en), .wr_height(manager_wr_h), .wr_width(manager_wr_w),
         .wr_row(manager_wr_row), .wr_col(manager_wr_col), .wr_data(manager_wr_data),
@@ -192,7 +204,7 @@ module top_controller #(
         .rd_id(manager_rd_id), .rd_row(manager_rd_row), .rd_col(manager_rd_col), .rd_data(manager_rd_data),
         // 控制信号连接
         .wr_matrix_done(manager_wr_matrix_done), .wr_done_height(manager_wr_done_h), .wr_done_width(manager_wr_done_w),
-        .active_slot_num(matrix_num)
+        .active_slot_num(matrix_num_reg)
     );
 
 
@@ -460,7 +472,7 @@ module top_controller #(
                             if (show_col_count == show_matrix_w - 1) begin
                                 show_col_count <= 0;
                                 if (show_row_count == show_matrix_h - 1) begin
-                                    if (show_matrix_id != matrix_num) begin
+                                    if (show_matrix_id != matrix_num_reg) begin
                                         show_matrix_id <= show_matrix_id+1; // 切换�??? ID 1
                                         show_step <= 6; // 回去发换行符，开始显示第二个矩阵
                                     end else begin
