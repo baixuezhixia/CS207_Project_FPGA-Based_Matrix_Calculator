@@ -85,8 +85,10 @@ reg [7:0] countdown_val;      // 倒计时�?? 0~99，先用小范围
 reg [26:0] sec_div;           // 粗略 1 秒分频计数器（根据实际时钟可调）
 reg        sec_tick;          // 1 秒节拍单周期脉冲
 reg [3:0]  prev_state;      // 前一状�?�寄存器，用于检�?"进入MATRIX_INPUT"
+reg countdown_started;
 wire [3:0] cd_tens;            // 倒计时十�?
 wire [3:0] cd_ones;            // 倒计时个�?
+
 
 assign cd_tens = (countdown_val >= 8'd10) ? 4'd1 : 4'd0;
 assign cd_ones = (countdown_val >= 8'd10) ? (countdown_val - 8'd10) : countdown_val[3:0];
@@ -182,10 +184,10 @@ always @(*) begin
                                 OP_SCALAR_MUL: seg_data0 = CHAR_B;
                                 OP_MATRIX_MUL: seg_data0 = CHAR_C;
                                 OP_CONV:       seg_data0 = CHAR_J;
-                                default:       seg_data0 = CHAR_E;
+                                default:       seg_data0 = CHAR_NULL;
                             endcase
                         end else begin
-                            seg_data0 = CHAR_E;
+                            seg_data0 = CHAR_NULL;
                         end
                     end
                 end
@@ -294,20 +296,24 @@ always @(posedge clk or posedge rst) begin
     end
 end
 
-localparam [7:0] COUNTDOWN_INIT = 8'd20;  // �? 19 �?�?
+localparam [7:0] COUNTDOWN_INIT = 8'd19;  // �? 19 �?�?
 
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
         countdown_val <= 8'd0;
+        countdown_started <= 1'b0;
     end else begin
         // 刚进�? MATRIX_INPUT：初始化倒计�?
         if (prev_state != MATRIX_INPUT && state == MATRIX_INPUT) begin
             countdown_val <= COUNTDOWN_INIT;
+            countdown_started <= 1'b1;
         end
         // 处于 MATRIX_INPUT 且收到秒节拍：�?�减
         else if (state == MATRIX_INPUT && sec_tick) begin
-            if (countdown_val != 8'd0)
+            if (countdown_val != 8'd0)begin
                 countdown_val <= countdown_val - 1'b1;
+                countdown_started <= 1'b1;
+            end
         end
         // 其他状�?�下不改计数值；下次再进入时会重新初始化
     end
@@ -377,11 +383,9 @@ always @(*) begin
             end
         end
         MATRIX_INPUT: begin
-             if (countdown_val == 8'd0) begin
-        // 倒计时归零，自动进入错误状态
+             if (countdown_val == 8'd0 && countdown_started) begin
                 next_state = ERROR_STATE;
              end else if (btn_press) begin
-        // 还没归零时，按键返回菜单
                next_state = MENU;
              end
         end
