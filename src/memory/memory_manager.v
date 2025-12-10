@@ -70,7 +70,7 @@ module matrix_memory_manager (
         .data_in(wr_data),
         .data_out(mem_rd_data),
         .write_enable(mem_wr_en),
-        .read_enable(rd_en),
+        .read_enable(rd_en)
     );
 
     assign rd_data = mem_rd_data;

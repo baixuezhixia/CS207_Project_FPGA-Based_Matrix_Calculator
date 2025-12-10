@@ -74,7 +74,8 @@ module top_controller #(
     // ========================================================================
     // 负责将串行数据转为并行 8-bit 数据
     wire [7:0] rx_data; // 接收到的 8 位数据
-    wire rx_done;       // 接收完成脉冲（一个时钟周期高电平）    uart_rx #(.CLK_FREQ(100_000_000), .BAUD_RATE(115200)) uart_rx_inst (
+    wire rx_done;       // 接收完成脉冲（一个时钟周期高电平）    
+    uart_rx #(.CLK_FREQ(100_000_000), .BAUD_RATE(115200)) uart_rx_inst (
         .clk(clk), 
         .rst_n(rst_n), 
         .rx(rx), 
@@ -203,6 +204,8 @@ module top_controller #(
     reg [2:0] show_matrix_h, show_matrix_w;
     reg       show_matrix_id;
     reg [2:0] show_row_count, show_col_count;
+
+    // 矩阵乘法需要的临时寄存器
 
     // ========================================================================
     // 9. 主逻辑 (Main Always Block)
@@ -430,7 +433,7 @@ module top_controller #(
                         OP_ADD: begin
                             // 加法
                         end
-                        OP_MATRIX_MUL: begin
+                        OP_MATRIX_MUL: begin // I want 6 nums, id, height, width, id, height, 
                             // 乘法
                         end
                         OP_SCALAR_MUL: begin
