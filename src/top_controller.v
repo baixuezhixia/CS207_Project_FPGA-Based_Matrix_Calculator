@@ -194,6 +194,7 @@ module top_controller #(
     // ========================================================================
     reg [3:0] input_step; // 输入阶段的步骤计数器
     reg [3:0] show_step;  // 显示阶段的步骤计数器
+    reg [4:0] calc_step; // 得大一点
     
     // 输入阶段用的临时寄存�?
     reg [2:0] rx_matrix_h;
@@ -205,7 +206,25 @@ module top_controller #(
     reg       show_matrix_id;
     reg [2:0] show_row_count, show_col_count;
 
-    // 矩阵乘法需要的临时寄存器
+    // =========================
+    // 矩阵加法相关变量声明
+    // =========================
+    reg [2:0] add_matrix_h;      // 加法矩阵高度
+    reg [2:0] add_matrix_w;      // 加法矩阵宽度
+    reg [2:0] add_row_count;     // 当前处理的行
+    reg [2:0] add_col_count;     // 当前处理的列
+    reg [7:0] add_operand_a;     // 第一个操作数
+    reg [7:0] add_operand_b;     // 第二个操作数
+
+    // =========================
+    // 矩阵乘法相关变量声明
+    // =========================
+    reg [2:0] mm_id1, mm_id2;           // 两个输入矩阵ID
+    reg [2:0] mm_id1_height, mm_id1_width;
+    reg [2:0] mm_id2_height, mm_id2_width;
+    reg [2:0] mm_row, mm_col, mm_k;     // 结果矩阵行、列、累加下标
+    reg [15:0] mm_acc;                  // 累加器，宽度可根据需求调整
+    reg [7:0] mm_a, mm_b;               // 暂存A、B元素
 
     // ========================================================================
     // 9. 主逻辑 (Main Always Block)
@@ -431,10 +450,276 @@ module top_controller #(
                 OP_SELECT: begin // 在op select阶段下，再次对operation type开启操作
                     case(operation_type)
                         OP_ADD: begin
-                            // 加法
+                            case(calc_step):
+                                0: begin // Request height from FIFO
+                                if (!fifo_empty) begin
+                                    read_fifo <= 1;
+                                    calc_step <= 1;
+                                end
+                            end
+                            1: begin // Wait cycle
+                                read_fifo <= 0;
+                                calc_step <= 2;
+                            end
+                            2: begin // Latch height
+                                read_fifo <= 0;
+                                add_matrix_h <= fifo_out_data[2:0];
+                                calc_step <= 3;
+                            end
+                            
+                            // Step 3-5: Reuse FIFO reading logic to get matrix width
+                            3: begin // 获取矩阵宽度
+                                if (!fifo_empty) begin
+                                    read_fifo <= 1;
+                                    calc_step <= 4;
+                                end
+                            end
+                            4: begin // Wait cycle
+                                read_fifo <= 0;
+                                calc_step <= 5;
+                            end
+                            5: begin // 存储矩阵宽度
+                                read_fifo <= 0;
+                                add_matrix_w <= fifo_out_data[2:0];
+                                add_row_count <= 0;
+                                add_col_count <= 0;
+                                // yyy : 初始化为0所以最后检查到为width-1的时候处理下一行
+                                calc_step <= 6; // Move to computation phase
+                            end
+                            
+                            // Step 6+: Perform addition using memory manager
+                            6: begin // Read first operand (Matrix 0)
+                                manager_rd_en <= 1; //这里矩阵读取使能了
+                                manager_rd_id <= 0; // First matrix
+                                // 然后矩阵长款也被获取(之前latch的部分)
+                                manager_rd_h <= add_matrix_h;
+                                manager_rd_w <= add_matrix_w;
+                                manager_rd_row <= add_row_count;
+                                manager_rd_col <= add_col_count;
+                                calc_step <= 7;
+                            end
+                            7: begin // Wait for read data
+                                manager_rd_en <= 0;
+                                calc_step <= 8;
+                            end
+                            8: begin // Store first operand
+                                add_operand_a <= manager_rd_data;
+                                
+                                // Read second operand (Matrix 1)
+                                manager_rd_en <= 1;
+                                manager_rd_id <= 1; // Second matrix
+                                manager_rd_h <= add_matrix_h; // YYY ： 好像是manager类里面设计了连续的读入所以需要一直读取
+                                manager_rd_w <= add_matrix_w;
+                                manager_rd_row <= add_row_count;
+                                manager_rd_col <= add_col_count;
+                                calc_step <= 9;
+                            end
+                            9: begin // Wait for read data
+                                manager_rd_en <= 0;
+                                calc_step <= 10;
+                            end
+                            10: begin // Store second operand and compute sum
+                                add_operand_b <= manager_rd_data;
+                                
+                                // Write result to Matrix 2 (result matrix)
+                                manager_wr_en <= 1; // YYY : 现在已经可以写入
+                                // yyy : 实际运算发生地方
+                                manager_wr_data <= add_operand_a + add_operand_b;
+                                manager_wr_h <= add_matrix_h;
+                                manager_wr_w <= add_matrix_w;
+                                manager_wr_row <= add_row_count;
+                                manager_wr_col <= add_col_count;
+                                calc_step <= 11;
+                            end
+                            11: begin // Advance to next element
+                                manager_wr_en <= 0;
+                                
+                                // Check if we've completed the current row
+                                if (add_col_count == add_matrix_w - 1) begin
+                                    add_col_count <= 0;
+                                    // Check if we've completed all rows
+                                    if (add_row_count == add_matrix_h - 1) begin
+                                        // Addition complete, return to initial step
+                                        calc_step <= 0;
+                                        // TODO: Transition to appropriate state (e.g., FINISH or MATRIX_SHOW)
+                                    end else begin
+                                        // Move to next row
+                                        add_row_count <= add_row_count + 1;
+                                        calc_step <= 6;
+                                    end
+                                end else begin
+                                    // Move to next column
+                                    add_col_count <= add_col_count + 1;
+                                    calc_step <= 6;
+                                end
+                                end
+                            endcase
                         end
                         OP_MATRIX_MUL: begin // I want 6 nums, id, height, width, id, height, 
-                            // 乘法
+                            case(calc_step)
+                                // 0-9: 读取参数
+                                0: begin // 读取第一个矩阵ID
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 1;
+                                    end
+                                end
+                                1: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 2;
+                                end
+                                2: begin
+                                    read_fifo <= 0;
+                                    mm_id1 <= fifo_out_data[2:0];
+                                    calc_step <= 3;
+                                end
+                                3: begin // 步骤0：检查FIFO并请求数�?
+                                if (!fifo_empty) begin
+                                    read_fifo <= 1;
+                                    calc_step <= 4;
+                                end
+                                end
+                                4: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 5;
+                                end
+                                // --- 获取宽度 ---
+                                5: begin // 步骤2：检查FIFO并请求数�?
+                                    read_fifo <= 0;
+                                    mm_id1_height <= fifo_out_data[2:0];
+                                    calc_step <= 6;
+                                end
+                                6: begin // 读取第一个矩阵宽度
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 7;
+                                    end
+                                end
+                                7: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 8;
+                                end
+                                8: begin
+                                    mm_id1_width <= fifo_out_data[2:0];
+                                    calc_step <= 9;
+                                end
+                                9: begin // 读取第二个矩阵ID
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 10;
+                                    end
+                                end
+                                10: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 11;
+                                end
+                                11: begin
+                                    mm_id2 <= fifo_out_data[2:0];
+                                    calc_step <= 12;
+                                end
+                                12: begin // 读取第二个矩阵高度
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 13;
+                                    end
+                                end
+                                13: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 14;
+                                end
+                                14: begin
+                                    mm_id2_height <= fifo_out_data[2:0];
+                                    calc_step <= 15;
+                                end
+                                15: begin // 读取第二个矩阵宽度
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 16;
+                                    end
+                                end
+                                16: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 17;
+                                end
+                                17: begin
+                                    mm_id2_width <= fifo_out_data[2:0];
+                                    // 初始化循环变量
+                                    mm_row <= 0;
+                                    mm_col <= 0;
+                                    mm_k <= 0;
+                                    mm_acc <= 0;
+                                    calc_step <= 20;
+                                end
+
+                                // 20+: 三重循环实现矩阵乘法
+                                20: begin // 读A
+                                    manager_rd_en <= 1;
+                                    manager_rd_id <= mm_id1;
+                                    manager_rd_h <= mm_id1_height;
+                                    manager_rd_w <= mm_id1_width;
+                                    manager_rd_row <= mm_row;
+                                    manager_rd_col <= mm_k;
+                                    calc_step <= 21;
+                                end
+                                21: begin // 等待A
+                                    manager_rd_en <= 0;
+                                    calc_step <= 22;
+                                end
+                                22: begin // 存A，读B
+                                    mm_a <= manager_rd_data;
+                                    manager_rd_en <= 1;
+                                    manager_rd_id <= mm_id2;
+                                    manager_rd_h <= mm_id2_height;
+                                    manager_rd_w <= mm_id2_width;
+                                    manager_rd_row <= mm_k;
+                                    manager_rd_col <= mm_col;
+                                    calc_step <= 23;
+                                end
+                                23: begin // 等待B
+                                    manager_rd_en <= 0;
+                                    calc_step <= 24;
+                                end
+                                24: begin // 累加
+                                    mm_b <= manager_rd_data;
+                                    mm_acc <= mm_acc + mm_a * manager_rd_data;
+                                    // 判断k是否到头
+                                    if (mm_k == mm_id1_width - 1) begin
+                                        calc_step <= 25;
+                                    end else begin
+                                        mm_k <= mm_k + 1;
+                                        calc_step <= 20;
+                                    end
+                                end
+                                25: begin // 写结果
+                                    manager_wr_en <= 1;
+                                    manager_wr_data <= mm_acc[7:0]; // 只取低8位
+                                    manager_wr_h <= mm_id1_height;
+                                    manager_wr_w <= mm_id2_width;
+                                    manager_wr_row <= mm_row;
+                                    manager_wr_col <= mm_col;
+                                    calc_step <= 26;
+                                end
+                                26: begin // 归零写使能，准备下一个元素
+                                    manager_wr_en <= 0;
+                                    mm_acc <= 0;
+                                    mm_k <= 0;
+                                    // 判断列是否到头
+                                    if (mm_col == mm_id2_width - 1) begin
+                                        mm_col <= 0;
+                                        // 判断行是否到头
+                                        if (mm_row == mm_id1_height - 1) begin
+                                            calc_step <= 0; // 结束，回到初始
+                                            // 可选：跳转到FINISH或其它状态
+                                        end else begin
+                                            mm_row <= mm_row + 1;
+                                            calc_step <= 20;
+                                        end
+                                    end else begin
+                                        mm_col <= mm_col + 1;
+                                        calc_step <= 20;
+                                    end
+                                end
+                            endcase
                         end
                         OP_SCALAR_MUL: begin
                             // 标量乘法
