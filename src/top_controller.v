@@ -42,6 +42,12 @@ module top_controller #(
                 CALC        = 4'd7, // 计算
                 ERROR_STATE = 4'd8, // 错误状态
                 FINISH      = 4'd9; // 完成状态
+    // 计算状态
+    parameter   OP_TRANSPOSE = 3'd0,
+            OP_ADD       = 3'd1,
+            OP_SCALAR_MUL= 3'd2,
+            OP_MATRIX_MUL= 3'd3,
+            OP_CONV      = 3'd4;
 
     // ========================================================================
     // 2. 实例化主状态机 (CircuitFSM)
@@ -419,6 +425,28 @@ module top_controller #(
                         end
                     endcase
                 end
+                OP_SELECT: begin // 在op select阶段下，再次对operation type开启操作
+                    case(operation_type)
+                        OP_ADD: begin
+                            // 加法
+                        end
+                        OP_MATRIX_MUL: begin
+                            // 乘法
+                        end
+                        OP_SCALAR_MUL: begin
+                            // 标量乘法
+                        end
+                        OP_TRANSPOSE: begin
+                            // 转置
+                        end
+                        OP_CONV: begin
+                            // 卷积
+                        end
+                        default: begin
+                            // 啥事也别干
+                        end
+                    endcase
+                    end
             endcase
         end
     end
