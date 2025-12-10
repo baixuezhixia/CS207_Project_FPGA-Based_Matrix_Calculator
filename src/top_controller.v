@@ -465,19 +465,24 @@ module top_controller #(
                                     end
                                 end else begin
                                     show_row_count <= show_row_count + 1;
-                                    show_step <= 7; // 读下�???�???
+                                    show_step <= 11; // 读下�???�???
                                 end
                             end else begin
                                 show_col_count <= show_col_count + 1;
                                 show_step <= 7; // 读下�???�???
                             end
                         end
+                        11: begin
+                            tx_fifo_wr_en <= 1;
+                            tx_fifo_wr_data <= 8'h0A; // 换行符
+                            show_step <= 7; // 继续下一行
+                        end
                     endcase
                 end
                 OP_SELECT: begin // 在op select阶段下，再次对operation type开启操作
                     case(operation_type)
                         OP_ADD: begin
-                            case(calc_step):
+                            case(calc_step)
                                 0: begin // Request height from FIFO
                                 if (!fifo_empty) begin
                                     read_fifo <= 1;
