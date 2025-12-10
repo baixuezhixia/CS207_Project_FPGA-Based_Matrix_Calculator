@@ -210,7 +210,7 @@ module top_controller #(
     
     // 显示阶段用的临时寄存�???
     reg [2:0] show_matrix_h, show_matrix_w;
-    reg       show_matrix_id;
+    reg  [1:0]  show_matrix_id;
     reg [2:0] show_row_count, show_col_count;
 
     // =========================
@@ -422,12 +422,20 @@ module top_controller #(
                             tx_fifo_wr_data <= 8'h0A; // ASCII Line Feed
                             show_row_count <= 0;
                             show_col_count <= 0;
+                            show_step <= 12;
+                        end
+                        12: begin // send id
+                            tx_fifo_wr_en <= 1;
+                            tx_fifo_wr_data <= show_matrix_id + 8'h30; // ASCII Line Feed
+                            show_step <= 13;
+                        end
+                        13:begin
+                            tx_fifo_wr_en <= 1;
+                            tx_fifo_wr_data <= 8'h0A; // ASCII Line Feed
                             show_step <= 7;
                         end
                         7: begin // 步骤5：发起读内存请求
-                            tx_fifo_wr_en <= 1;
-                            tx_fifo_wr_data <= show_matrix_id + 8'h30; // ASCII Line Feed
-
+                            tx_fifo_wr_en <= 0;
                             manager_rd_en <= 1;
                             manager_rd_h <= show_matrix_h; // 指定读取矩阵高度
                             manager_rd_w <= show_matrix_w;
@@ -436,9 +444,7 @@ module top_controller #(
                             manager_rd_col <= show_col_count;
                             show_step <= 10; // 跳转到等待内存数�???
                         end
-                        10: begin // 步骤10：等待内存数�?? (关键�??)
-                            tx_fifo_wr_en <= 1;
-                            tx_fifo_wr_data <= 8'h0A; // ASCII Line Feed
+                        10: begin // 步骤10：等待内存数�?? (关键�??
                             manager_rd_en <= 0;
                             show_step <= 8;
                         end
