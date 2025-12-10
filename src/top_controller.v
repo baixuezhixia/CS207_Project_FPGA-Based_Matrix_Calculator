@@ -477,7 +477,7 @@ module top_controller #(
                 OP_SELECT: begin // 在op select阶段下，再次对operation type开启操作
                     case(operation_type)
                         OP_ADD: begin
-                            case(calc_step):
+                            case(calc_step)
                                 0: begin // Request height from FIFO
                                 if (!fifo_empty) begin
                                     read_fifo <= 1;

@@ -82,7 +82,7 @@ reg [15:0] scan_div;       // 小分频计数器，用来生成扫描节�?
 
 // 倒计时相�?
 reg [7:0] countdown_val;      // 倒计时�?? 0~99，先用小范围
-reg [25:0] sec_div;           // 粗略 1 秒分频计数器（根据实际时钟可调）
+reg [26:0] sec_div;           // 粗略 1 秒分频计数器（根据实际时钟可调）
 reg        sec_tick;          // 1 秒节拍单周期脉冲
 reg [3:0]  prev_state;      // 前一状�?�寄存器，用于检�?"进入MATRIX_INPUT"
 wire [3:0] cd_tens;            // 倒计时十�?
@@ -272,11 +272,11 @@ end
 // �?单�?�秒”节拍分频（这里先用�? 0.1s，方便调试）
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
-        sec_div  <= 26'd0;
+        sec_div  <= 27'd0;
         sec_tick <= 1'b0;
     end else begin
-        if (sec_div == 26'd999_999_999) begin
-            sec_div  <= 26'd0;
+        if (sec_div == 27'd99_999_999) begin
+            sec_div  <= 27'd0;
             sec_tick <= 1'b1;      // 产生�?个周期的脉冲
         end else begin
             sec_div  <= sec_div + 1'b1;
@@ -294,7 +294,7 @@ always @(posedge clk or posedge rst) begin
     end
 end
 
-localparam [7:0] COUNTDOWN_INIT = 8'd19;  // �? 19 �?�?
+localparam [7:0] COUNTDOWN_INIT = 8'd20;  // �? 19 �?�?
 
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
@@ -377,7 +377,13 @@ always @(*) begin
             end
         end
         MATRIX_INPUT: begin
-            if (btn_press) next_state = MENU;
+             if (countdown_val == 8'd0) begin
+        // 倒计时归零，自动进入错误状态
+                next_state = ERROR_STATE;
+             end else if (btn_press) begin
+        // 还没归零时，按键返回菜单
+               next_state = MENU;
+             end
         end
         MATRIX_GEN: begin
             if (btn_press) next_state = MENU;
@@ -391,11 +397,15 @@ always @(*) begin
                 next_state = OP_SELECT;
             end 
             // 第二阶段按下确认键，且缓冲器值有效：进入OPRAND_SELECT
-            else if (btn_press && op_select_stage == 1'b1 && op_sw <= 3'b100) begin
+            else if (btn_press && op_select_stage == 1'b1) begin
+                if(op_type_buffer <= 3'b100)begin
+                //合法运算类型
                 next_state = OPRAND_SELECT;
+                end else begin
+                    //非法运算类型，进入错误状态
+                    next_state = ERROR_STATE;
+                end
             end
-            
-            
         end
         OPRAND_SELECT: begin
             if (btn_press) next_state = CALC;
