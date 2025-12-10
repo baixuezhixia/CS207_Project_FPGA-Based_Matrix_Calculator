@@ -226,6 +226,23 @@ module top_controller #(
     reg [15:0] mm_acc;                  // 累加器，宽度可根据需求调整
     reg [7:0] mm_a, mm_b;               // 暂存A、B元素
 
+    // =========================
+    // 标量乘法相关变量声明
+    // =========================
+    reg [7:0] scalar_val;
+    reg [2:0] scalar_matrix_id;
+    reg [2:0] scalar_matrix_h;
+    reg [2:0] scalar_matrix_w;
+    reg [2:0] scalar_row, scalar_col;
+
+    // =========================
+    // 转置相关变量声明
+    // =========================
+    reg [2:0] trans_matrix_id;
+    reg [2:0] trans_matrix_h;
+    reg [2:0] trans_matrix_w;
+    reg [2:0] trans_row, trans_col;
+
     // ========================================================================
     // 9. 主逻辑 (Main Always Block)
     // ========================================================================
@@ -721,11 +738,203 @@ module top_controller #(
                                 end
                             endcase
                         end
-                        OP_SCALAR_MUL: begin
-                            // 标量乘法
+                        OP_SCALAR_MUL: begin // I want an int input, then id, height, width
+                            case(calc_step)
+                                // 0-11: 读取参数 (Scalar, ID, H, W)
+                                0: begin // 读取标量值
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 1;
+                                    end
+                                end
+                                1: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 2;
+                                end
+                                2: begin
+                                    scalar_val <= fifo_out_data;
+                                    calc_step <= 3;
+                                end
+                                3: begin // 读取矩阵ID
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 4;
+                                    end
+                                end
+                                4: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 5;
+                                end
+                                5: begin
+                                    scalar_matrix_id <= fifo_out_data[2:0];
+                                    calc_step <= 6;
+                                end
+                                6: begin // 读取高度
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 7;
+                                    end
+                                end
+                                7: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 8;
+                                end
+                                8: begin
+                                    scalar_matrix_h <= fifo_out_data[2:0];
+                                    calc_step <= 9;
+                                end
+                                9: begin // 读取宽度
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 10;
+                                    end
+                                end
+                                10: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 11;
+                                end
+                                11: begin
+                                    scalar_matrix_w <= fifo_out_data[2:0];
+                                    scalar_row <= 0;
+                                    scalar_col <= 0;
+                                    calc_step <= 12;
+                                end
+
+                                // 12+: 遍历矩阵进行乘法
+                                12: begin // 读源矩阵
+                                    manager_rd_en <= 1;
+                                    manager_rd_id <= scalar_matrix_id;
+                                    manager_rd_h <= scalar_matrix_h;
+                                    manager_rd_w <= scalar_matrix_w;
+                                    manager_rd_row <= scalar_row;
+                                    manager_rd_col <= scalar_col;
+                                    calc_step <= 13;
+                                end
+                                13: begin // 等待数据
+                                    manager_rd_en <= 0;
+                                    calc_step <= 14;
+                                end
+                                14: begin // 计算并写入结果
+                                    manager_wr_en <= 1;
+                                    manager_wr_data <= manager_rd_data * scalar_val; // 截断取低8位
+                                    manager_wr_h <= scalar_matrix_h;
+                                    manager_wr_w <= scalar_matrix_w;
+                                    manager_wr_row <= scalar_row;
+                                    manager_wr_col <= scalar_col;
+                                    calc_step <= 15;
+                                end
+                                15: begin // 循环控制
+                                    manager_wr_en <= 0;
+                                    if (scalar_col == scalar_matrix_w - 1) begin
+                                        scalar_col <= 0;
+                                        if (scalar_row == scalar_matrix_h - 1) begin
+                                            // 完成
+                                            manager_wr_matrix_done <= 1;
+                                            manager_wr_done_h <= scalar_matrix_h;
+                                            manager_wr_done_w <= scalar_matrix_w;
+                                            calc_step <= 0;
+                                        end else begin
+                                            scalar_row <= scalar_row + 1;
+                                            calc_step <= 12;
+                                        end
+                                    end else begin
+                                        scalar_col <= scalar_col + 1;
+                                        calc_step <= 12;
+                                    end
+                                end
+                            endcase
                         end
-                        OP_TRANSPOSE: begin
-                            // 转置
+                        OP_TRANSPOSE: begin // I want id, height, width
+                            case(calc_step)
+                                // 0-8: 读取参数 (ID, H, W)
+                                0: begin // 读取矩阵ID
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 1;
+                                    end
+                                end
+                                1: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 2;
+                                end
+                                2: begin
+                                    trans_matrix_id <= fifo_out_data[2:0];
+                                    calc_step <= 3;
+                                end
+                                3: begin // 读取高度
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 4;
+                                    end
+                                end
+                                4: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 5;
+                                end
+                                5: begin
+                                    trans_matrix_h <= fifo_out_data[2:0];
+                                    calc_step <= 6;
+                                end
+                                6: begin // 读取宽度
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        calc_step <= 7;
+                                    end
+                                end
+                                7: begin
+                                    read_fifo <= 0;
+                                    calc_step <= 8;
+                                end
+                                8: begin
+                                    trans_matrix_w <= fifo_out_data[2:0];
+                                    trans_row <= 0;
+                                    trans_col <= 0;
+                                    calc_step <= 9;
+                                end
+
+                                // 9+: 遍历矩阵进行转置
+                                9: begin // 读源矩阵 (r, c)
+                                    manager_rd_en <= 1;
+                                    manager_rd_id <= trans_matrix_id;
+                                    manager_rd_h <= trans_matrix_h;
+                                    manager_rd_w <= trans_matrix_w;
+                                    manager_rd_row <= trans_row;
+                                    manager_rd_col <= trans_col;
+                                    calc_step <= 10;
+                                end
+                                10: begin // 等待数据
+                                    manager_rd_en <= 0;
+                                    calc_step <= 11;
+                                end
+                                11: begin // 写入结果 (c, r) -> 注意行列互换
+                                    manager_wr_en <= 1;
+                                    manager_wr_data <= manager_rd_data;
+                                    manager_wr_h <= trans_matrix_w; // 结果高度 = 源宽度
+                                    manager_wr_w <= trans_matrix_h; // 结果宽度 = 源高度
+                                    manager_wr_row <= trans_col;    // 结果行 = 源列
+                                    manager_wr_col <= trans_row;    // 结果列 = 源行
+                                    calc_step <= 12;
+                                end
+                                12: begin // 循环控制 (遍历源矩阵的维度)
+                                    manager_wr_en <= 0;
+                                    if (trans_col == trans_matrix_w - 1) begin
+                                        trans_col <= 0;
+                                        if (trans_row == trans_matrix_h - 1) begin
+                                            // 完成
+                                            manager_wr_matrix_done <= 1;
+                                            manager_wr_done_h <= trans_matrix_w; // 结果尺寸
+                                            manager_wr_done_w <= trans_matrix_h;
+                                            calc_step <= 0;
+                                        end else begin
+                                            trans_row <= trans_row + 1;
+                                            calc_step <= 9;
+                                        end
+                                    end else begin
+                                        trans_col <= trans_col + 1;
+                                        calc_step <= 9;
+                                    end
+                                end
+                            endcase
                         end
                         OP_CONV: begin
                             // 卷积
