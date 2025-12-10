@@ -4,16 +4,16 @@ module CircuitFSM(
     input wire force_error,  
     input wire [1:0] func_sw,            // 功能选择拨码
     input wire confirm_btn,              // 确认按键 (Active High)
-    input wire [2:0] op_type_sw,         // 运算类型选择拨码
+    input wire [2:0] op_sw,         // 运算类型选择拨码
 
     output reg error_led,                // 错误LED
-    output reg [7:0] seg_data0,           // 数码管段�? (位序: [a b c d e f g dp])
+    output reg [7:0] seg_data0,           // 数码管段�?? (位序: [a b c d e f g dp])
     output reg [7:0] seg_data1,          
-    output reg [7:0] seg_cs,              // 数码管位�? (Active High 选中)
+    output reg [7:0] seg_cs,              // 数码管位�?? (Active High 选中)
     output wire [3:0] state_out,           
     output wire [2:0] operation_type_out
 );
-//s0-s4按下�?1，s5s6按下�?0
+//s0-s4按下�??1，s5s6按下�??0
 // -------------------------- ״̬���� --------------------------
 parameter   IDLE        = 4'd0,
             MENU        = 4'd1,
@@ -39,7 +39,7 @@ parameter   OP_TRANSPOSE = 3'd0,
             OP_MATRIX_MUL= 3'd3,
             OP_CONV      = 3'd4;
 
-// -------------------------- 7段数码管字符编码 (共阳�?: 0=�?, 1=�?, 位序: [a b c d e f g dp]) --------------------------
+// -------------------------- 7段数码管字符编码 (共阳�??: 0=�??, 1=�??, 位序: [a b c d e f g dp]) --------------------------
 // 官方数字编码
 parameter NUM_0 = 8'b1111_1100; 
 parameter NUM_1 = 8'b0110_0000; 
@@ -53,7 +53,7 @@ parameter NUM_8 = 8'b1111_1110;
 parameter NUM_9 = 8'b1111_0110; 
 
 
-// FSM 状�?�字�?
+// FSM 状�?�字�??
 parameter CHAR_t    = 8'b0001_1110;  // t (只亮 d, e, f, g)
 parameter CHAR_A    = 8'b1110_1110;  // A (只亮 a,b,c,e,f,g)
 parameter CHAR_B    = 8'b0011_1110;  // b (只亮 c,d,e,f,g)
@@ -61,30 +61,46 @@ parameter CHAR_C    = 8'b1001_1100;  // C (只亮 a,d,e,f)
 parameter CHAR_J    = 8'b0111_1000;  // J (只亮 b,c,d,e)
 parameter CHAR_E    = 8'b1001_1110;  // E (只亮 a,d,e,f,g)
 
-parameter CHAR_NULL = 8'b0000_0000;  // 全灭(�?有段都为 '0')
+parameter CHAR_NULL = 8'b0000_0000;  // 全灭(�??有段都为 '0')
 
 // ״̬�Ĵ���
 reg [3:0] state;
 reg [3:0] next_state;
-reg op_select_stage; //1位标记OP_SELECT阶段�?0-第一阶段，显示�??4”；1-第二阶段，显示运算类型的字符
+reg op_select_stage; //1位标记OP_SELECT阶段�??0-第一阶段，显示�??4”；1-第二阶段，显示运算类型的字符
 reg [2:0] op_type_buffer; // 缓存运算类型选择拨码的�??,避免数码管反复更新运算类型的字符
 
 
-// 按键消抖和脉冲生成相�?
-reg [19:0] debounce_counter; // 10ms消抖周期�?1,000,000个时钟周�?
+// 按键消抖和脉冲生成相�??
+reg [19:0] debounce_counter; // 10ms消抖周期�??1,000,000个时钟周�??
 reg btn_prev;
-reg btn_press;       // 单周期脉冲信�? (指示按键稳定按下)
+reg btn_press;       // 单周期脉冲信�?? (指示按键稳定按下)
 reg btn_released;    // 按键释放标志 
 
-// 数码管扫描相关
-reg [2:0]  current_digit;  // 当前扫描到第几位（0,1,2）
-reg [15:0] scan_div;       // 小分频计数器，用来生成扫描节拍
+// 数码管扫描相�?
+reg [2:0]  current_digit;  // 当前扫描到第几位�?0,1,2�?
+reg [15:0] scan_div;       // 小分频计数器，用来生成扫描节�?
 
-// -------------------------- 按键消抖与脉冲生成�?�辑 (低电平按�?) --------------------------
+// 倒计时相�?
+reg [7:0] countdown_val;      // 倒计时�?? 0~99，先用小范围
+reg [25:0] sec_div;           // 粗略 1 秒分频计数器（根据实际时钟可调）
+reg        sec_tick;          // 1 秒节拍单周期脉冲
+reg [3:0]  prev_state;      // 前一状�?�寄存器，用于检�?"进入MATRIX_INPUT"
+wire [3:0] cd_tens;            // 倒计时十�?
+wire [3:0] cd_ones;            // 倒计时个�?
+
+assign cd_tens = (countdown_val >= 8'd10) ? 4'd1 : 4'd0;
+assign cd_ones = (countdown_val >= 8'd10) ? (countdown_val - 8'd10) : countdown_val[3:0];
+
+
+
+
+
+
+// -------------------------- 按键消抖与脉冲生成�?�辑 (低电平按�??) --------------------------
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
         debounce_counter <= 20'd0;
-        btn_prev <= 1'b0;         // 按下�?1，松�?默认0
+        btn_prev <= 1'b0;         // 按下�??1，松�??默认0
         btn_press <= 1'b0;
         btn_released <= 1'b1;
     end else begin
@@ -92,7 +108,7 @@ always @(posedge clk or posedge rst) begin
         btn_prev <= confirm_btn;
 
         // A. 计数器�?�辑 (低电平按下时计数)
-        if (confirm_btn == 1'b0) begin // 未按�? (1) 时，计数器清�?
+        if (confirm_btn == 1'b0) begin // 未按�?? (1) 时，计数器清�??
             debounce_counter <= 20'd0;
         end else if (debounce_counter == 20'd1000000) begin // 计数到最大�?�，保持
             debounce_counter <= debounce_counter;
@@ -100,14 +116,14 @@ always @(posedge clk or posedge rst) begin
             debounce_counter <= debounce_counter + 1'b1;
         end
 
-        // B. 单周期脉冲生�? (在计数器达到 CNT_MAX - 1 时产生脉�?)
+        // B. 单周期脉冲生�?? (在计数器达到 CNT_MAX - 1 时产生脉�??)
         if (debounce_counter == 20'd999999) begin 
             btn_press <= 1'b1;
         end else begin
             btn_press <= 1'b0;
         end
 
-        // C. 按键释放标志 (确保 FSM 只响应一次按�?)
+        // C. 按键释放标志 (确保 FSM 只响应一次按�??)
         // 稳定释放：当按键为低电平 (0) 且没有按下脉冲时，设置为释放状�??
         if (confirm_btn == 1'b0 && btn_press == 1'b0) begin
             btn_released <= 1'b1; 
@@ -117,7 +133,7 @@ always @(posedge clk or posedge rst) begin
     end
 end
 
-//---------------------------数码管扫描时序逻辑--------------------------
+//---------------------------数码管扫描时序�?�辑--------------------------
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
         scan_div      <= 16'd0;
@@ -126,7 +142,7 @@ always @(posedge clk or posedge rst) begin
         if (scan_div == 16'd49999) begin   // 这个数可以以后再微调
             scan_div <= 16'd0;
 
-            // 轮询 0,1,2 三个位
+            // 轮询 0,1,2 三个�?
             if (current_digit == 3'd2)
                 current_digit <= 3'd0;
             else
@@ -137,7 +153,7 @@ always @(posedge clk or posedge rst) begin
     end
 end
 
-//根据current_digit的值，决定seg_cs和seg_data的输出
+//根据current_digit的�?�，决定seg_cs和seg_data的输�?
 always @(*) begin
     // 默认值：全灭
     seg_cs   = 8'b0000_0000;
@@ -146,7 +162,7 @@ always @(*) begin
 
     case (current_digit)
         3'd0: begin
-            // digit 0：保留原来“状态 / 运算符”的显示
+            // digit 0：保留原来�?�状�? / 运算符�?�的显示
             seg_cs[0] = 1'b1;
 
             case (state)
@@ -182,15 +198,49 @@ always @(*) begin
         end
 
         3'd1: begin
-            // digit 1：先用来测试扫描，显示固定的 "0"
             seg_cs[6]   = 1'b1;
-            seg_data1 = NUM_0;         // 先固定显示 0
+            if(state == MATRIX_INPUT) begin
+                // 根据cd_tens选择对应数字段码
+                case (cd_tens)
+                    4'd0: seg_data1 = NUM_0;
+                    4'd1: seg_data1 = NUM_1;
+                    4'd2: seg_data1 = NUM_2;
+                    4'd3: seg_data1 = NUM_3;
+                    4'd4: seg_data1 = NUM_4;
+                    4'd5: seg_data1 = NUM_5;
+                    4'd6: seg_data1 = NUM_6;
+                    4'd7: seg_data1 = NUM_7;
+                    4'd8: seg_data1 = NUM_8;
+                    4'd9: seg_data1 = NUM_9;
+                    default: seg_data1 = CHAR_NULL; 
+                endcase
+            end else begin
+                // 非MATRIX_INPUT状�?�下，不显示倒计�?
+                seg_data1 = CHAR_NULL;         
+            end
         end
 
         3'd2: begin
-            // digit 2：先用来测试扫描，显示固定的 "1"
             seg_cs[7]   = 1'b1;
-            seg_data1 = NUM_1;         // 先固定显示 1
+            if(state == MATRIX_INPUT) begin
+                // 根据cd_ones选择对应数字段码
+                case (cd_ones)
+                    4'd0: seg_data1 = NUM_0;
+                    4'd1: seg_data1 = NUM_1;
+                    4'd2: seg_data1 = NUM_2;
+                    4'd3: seg_data1 = NUM_3;
+                    4'd4: seg_data1 = NUM_4;
+                    4'd5: seg_data1 = NUM_5;
+                    4'd6: seg_data1 = NUM_6;
+                    4'd7: seg_data1 = NUM_7;
+                    4'd8: seg_data1 = NUM_8;
+                    4'd9: seg_data1 = NUM_9;
+                    default: seg_data1 = CHAR_NULL; 
+                endcase
+            end else begin
+                // 非MATRIX_INPUT状�?�下，不显示倒计�?
+                seg_data1 = CHAR_NULL;         
+            end
         end
 
         default: begin
@@ -201,20 +251,78 @@ always @(*) begin
         end
     endcase
 end
+//---------------------------错误LED控制--------------------------
+// 只控制 error_led 的时序逻辑
+always @(posedge clk or posedge rst) begin
+    if (rst == 1'b1) begin
+        error_led <= 1'b0;
+    end else begin
+        // 默认熄灭
+        error_led <= 1'b0;
+
+        // 在 ERROR_STATE 亮灯
+        if (state == ERROR_STATE) begin
+            error_led <= 1'b1;
+        end
+    end
+end
 
 
+//---------------------------秒节拍分�?--------------------------
+// �?单�?�秒”节拍分频（这里先用�? 0.1s，方便调试）
+always @(posedge clk or posedge rst) begin
+    if (rst == 1'b1) begin
+        sec_div  <= 26'd0;
+        sec_tick <= 1'b0;
+    end else begin
+        if (sec_div == 26'd999_999_999) begin
+            sec_div  <= 26'd0;
+            sec_tick <= 1'b1;      // 产生�?个周期的脉冲
+        end else begin
+            sec_div  <= sec_div + 1'b1;
+            sec_tick <= 1'b0;
+        end
+    end
+end
 
+//---------------------------进入MATRIX_INPUT时初始化倒计�?--------------------------
+always @(posedge clk or posedge rst) begin
+    if (rst == 1'b1) begin
+        prev_state <= IDLE;
+    end else begin
+        prev_state <= state;
+    end
+end
+
+localparam [7:0] COUNTDOWN_INIT = 8'd19;  // �? 19 �?�?
+
+always @(posedge clk or posedge rst) begin
+    if (rst == 1'b1) begin
+        countdown_val <= 8'd0;
+    end else begin
+        // 刚进�? MATRIX_INPUT：初始化倒计�?
+        if (prev_state != MATRIX_INPUT && state == MATRIX_INPUT) begin
+            countdown_val <= COUNTDOWN_INIT;
+        end
+        // 处于 MATRIX_INPUT 且收到秒节拍：�?�减
+        else if (state == MATRIX_INPUT && sec_tick) begin
+            if (countdown_val != 8'd0)
+                countdown_val <= countdown_val - 1'b1;
+        end
+        // 其他状�?�下不改计数值；下次再进入时会重新初始化
+    end
+end
 
 
 // -------------------------- OP_SELECT阶段标记时序逻辑 --------------------------
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
-        op_select_stage <= 1'b0; // 复位后默认第�?阶段
+        op_select_stage <= 1'b0; // 复位后默认第�??阶段
         op_type_buffer <= 3'd0;
     end else begin
         case (state)
             MENU: begin
-                // 从MENU进入OP_SELECT前，重置为第�?阶段
+                // 从MENU进入OP_SELECT前，重置为第�??阶段
                 op_select_stage <= 1'b0;
                 op_type_buffer <= 3'd0; 
             end
@@ -222,42 +330,30 @@ always @(posedge clk or posedge rst) begin
                 // 第一阶段按下确认键，进入第二阶段
                 if (btn_press && op_select_stage == 1'b0) begin
                     op_select_stage <= 1'b1;
-                    op_type_buffer <= op_type_sw; // 首次确认：存入当前拨码�??
+                    op_type_buffer <= op_sw; // 首次确认：存入当前拨码�??
                 end
                 else if (btn_press && op_select_stage == 1'b1) begin
-                    op_type_buffer <= op_type_sw; // 再次确认：更新为�?新拨码�??
+                    op_type_buffer <= op_sw; // 再次确认：更新为�??新拨码�??
                 end
             end
             default: begin
-                // 离开OP_SELECT状�?�，重置为第�?阶段
+                // 离开OP_SELECT状�?�，重置为第�??阶段
                 op_select_stage <= 1'b0;
                 op_type_buffer <= 3'd0;
             end
         endcase
     end
 end
-// -------------------------- FSM 状�?�转移时序�?�辑 (低电平复�?) --------------------------
+// -------------------------- FSM 状�?�转移时序�?�辑 (低电平复�??) --------------------------
 always @(posedge clk or posedge rst) begin
-    //复位按钮高电平有效（按下为高电平�?
-    if (rst ==1'b1) begin
+    if (rst == 1'b1) begin
         state <= IDLE;
     end else if (force_error) begin
         state <= ERROR_STATE;
-    end
-    begin
+    end else begin
         state <= next_state;
     end
 end
-/*
-// -------------------------- 数码管位选�?�辑 (锁定 G2 �?) (低电平复�?) --------------------------
-always @(posedge clk or posedge rst) begin
-    if (rst == 1'b1) begin
-        seg_cs <= 8'b00000001;  // 选中 seg_cs[0]
-    end else begin
-        seg_cs <= 8'b00000001;
-    end
-end
-*/
 
 
 // -------------------------- 状�?�转移组合�?�辑 --------------------------
@@ -290,12 +386,12 @@ always @(*) begin
             if (btn_press) next_state = MENU;
         end
         OP_SELECT: begin
-            // 第一阶段按下确认键，仅切换阶段，不跳转状�?
+            // 第一阶段按下确认键，仅切换阶段，不跳转状�??
             if (btn_press && op_select_stage == 1'b0) begin
                 next_state = OP_SELECT;
             end 
             // 第二阶段按下确认键，且缓冲器值有效：进入OPRAND_SELECT
-            else if (btn_press && op_select_stage == 1'b1 && op_type_sw <= 3'b100) begin
+            else if (btn_press && op_select_stage == 1'b1 && op_sw <= 3'b100) begin
                 next_state = OPRAND_SELECT;
             end
             
