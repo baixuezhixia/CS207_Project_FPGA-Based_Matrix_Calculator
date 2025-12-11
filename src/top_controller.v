@@ -175,10 +175,38 @@ module top_controller #(
         .o_buf_full() 
     );
 
-    // ========================================================================
-    // 6. ASCII 转整数模�??
-    // ========================================================================
-    // �??? FIFO 读出�??? ASCII �??? (�??? 0x35) 转换�??? 4 位整�??? (�??? 4'd5)
+    // 1. 声明信号
+    reg  [30:0] lfsr_state;
+    wire [7:0]  lfsr_data_out;
+    wire [30:0] lfsr_state_out;
+    reg  [3:0]  rand_digit;
+
+    // 2. 实例化 lfsr
+    lfsr #(
+        .LFSR_WIDTH(31),
+        .LFSR_POLY(31'h10000001),
+        .LFSR_CONFIG("FIBONACCI"),
+        .LFSR_FEED_FORWARD(0),
+        .REVERSE(0),
+        .DATA_WIDTH(8)
+    ) u_lfsr (
+        .data_in(8'd0),         // 伪随机数发生器 data_in 通常为 0
+        .state_in(lfsr_state),
+        .data_out(lfsr_data_out),
+        .state_out(lfsr_state_out)
+    );
+
+    // 3. 在 always 块中驱动
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            lfsr_state <= 31'h1; // 非零种子
+            rand_digit <= 4'd0;
+        end else begin
+            lfsr_state <= lfsr_state_out;
+            rand_digit <= lfsr_data_out % 10; // 0~9 随机数
+        end
+    end
+
 
     // ========================================================================
     // 7. 内存管理器接�?? (Memory Manager Interface)
@@ -213,8 +241,11 @@ module top_controller #(
     // ========================================================================
     reg [3:0] input_step; // 输入阶段的步骤计数器
     reg [3:0] show_step;  // 显示阶段的步骤计数器
+    reg [4:0] gen_step;   // 生成阶段的步骤计数器
     reg [4:0] calc_step; // 得大一点
-    
+
+    reg [2:0] gen_num;
+    reg [2:0] gen_num_count;
     // 输入阶段用的临时寄存�???
     reg [2:0] rx_matrix_h;
     reg [2:0] rx_matrix_w; 
@@ -281,9 +312,13 @@ module top_controller #(
             
             input_step <= 0;
             show_step <= 0;
+            gen_step <= 0;
+            calc_step <= 0;
+            gen_num <= 0;
             
             rx_matrix_h <= 0; rx_matrix_w <= 0;
             rx_row_count <= 0; rx_col_count <= 0;
+            gen_num_count <= 0;
             
             show_matrix_h <= 0; show_matrix_w <= 0;
             show_matrix_id <= 0;
@@ -383,6 +418,109 @@ module top_controller #(
                         end else begin
                             rx_col_count <= rx_col_count + 1;
                             input_step <= 7; 
+                        end
+                    end
+                endcase
+            end
+
+                MATRIX_GEN: begin
+                    case (gen_step)
+                        // --- 获取高度 ---
+                        0: begin 
+                            manager_wr_en <= 0; // 确保写使能初始为0
+                            gen_num <= 0;
+                            if (!fifo_empty) begin
+                                read_fifo <= 1; // 1. 请求
+                                gen_step <= 1;
+                            end
+                        end
+                        1: begin // 2. 等待 (关键�??)
+                            read_fifo <= 0;
+                            gen_step <= 2;
+                        end
+                        2: begin 
+                            read_fifo <= 0;    
+                            rx_matrix_h <= fifo_out_data[2:0]; // 3. 锁存
+                            gen_step <= 3;
+                        end
+
+                        // --- 获取宽度 ---
+                        3: begin 
+                            if (!fifo_empty) begin
+                                read_fifo <= 1; // 1. 请求
+                                gen_step <= 4;
+                            end
+                        end
+                        4: begin // 2. 等待 (关键�??)
+                            read_fifo <= 0;
+                            gen_step <= 5;
+                        end
+                        5: begin 
+                            rx_matrix_w <= fifo_out_data[2:0]; 
+                            // rx_row_count <= 0;
+                            // rx_col_count <= 0;
+                            read_fifo <= 0;
+                            gen_step <= 10;   // 这样可以吗！！！！！�??
+                        end
+                        10: begin
+                            if (!fifo_empty) begin
+                                read_fifo <= 1; // 1. 请求
+                                gen_step <= 11;
+                            end
+                        end
+                        11: begin // 2. 等待 (关键�??)
+                            read_fifo <= 0;
+                            gen_step <= 6;
+                        end
+                        6: begin 
+                            read_fifo <= 0;
+                            gen_num <= fifo_out_data[2:0]; // 3. 锁存
+                            gen_step <= 8;
+                            rx_row_count <= 0;
+                            rx_col_count <= 0;
+                        end
+                        7: begin
+                            manager_wr_en <= 0;
+                        end
+                        // --- 循环获取矩阵元素 ---
+                        // 7: begin
+                        //     manager_wr_en <= 0; // 确保写使能初始为 0
+                        // end
+                        // 9: begin
+                        //     read_fifo <= 0; // 清除读使�??
+                        //     gen_step <= 8; // 回到等待下一个数
+                        // end
+                        8: begin // 3. 锁存并写�??
+                            manager_wr_en <= 1;
+                            manager_wr_h <= rx_matrix_h;
+                            manager_wr_w <= rx_matrix_w;
+                            manager_wr_row <= rx_row_count;
+                            manager_wr_col <= rx_col_count;
+                            manager_wr_data <= {4'd0, rand_digit[3:0]}; 
+                            //read_fifo <= 0;
+
+                            if (rx_col_count == rx_matrix_w - 1) begin
+                                rx_col_count <= 0;
+                                if (rx_row_count == rx_matrix_h - 1) begin
+                                    manager_wr_matrix_done <= 1;
+                                    manager_wr_done_h <= rx_matrix_h;
+                                    manager_wr_done_w <= rx_matrix_w;
+                                    if (gen_num_count == gen_num - 1) begin
+                                        gen_step <= 0; 
+                                    end else begin
+                                        gen_num_count <= gen_num_count + 1;
+                                        rx_row_count <= 0;
+                                        rx_col_count <= 0;
+                                        gen_step <= 7;
+                                    end
+                                    gen_step <= 0; 
+                                end else begin
+                                    rx_row_count <= rx_row_count + 1;
+                                    gen_step <= 7;
+                                end
+                        end else begin
+                            rx_col_count <= rx_col_count + 1;
+                            gen_step <= 7; 
                         end
                     end
                 endcase
