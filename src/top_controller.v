@@ -27,6 +27,11 @@ module top_controller #(
     input wire rx,           // UART 接收引脚
     output wire tx           // UART 发�?�引�??
 );  
+
+    reg force_error_reg;
+    reg illegal_input_seen;
+
+
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
     wire rst_n;
     assign rst_n = ~rst;
@@ -73,7 +78,7 @@ module top_controller #(
     CircuitFSM fsm_inst (
         .clk(clk), 
         .rst(rst), 
-        .force_error(1'b0),     // 暂时不强制报�??
+        .force_error(force_error_reg),     //针对top模块的错误检测（FSM中的错误检测已实现）
         .func_sw(func_sw),      // 连接拨码�??�??
         .confirm_btn(confirm_btn), // 连接确认按钮
         .op_sw(op_sw),     // 连接运算拨码
@@ -278,6 +283,9 @@ module top_controller #(
             manager_wr_en <= 0;
             manager_rd_en <= 0;
             manager_wr_matrix_done <= 0;
+
+            force_error_reg <= 0;
+            illegal_input_seen <= 0;
             
             input_step <= 0;
             show_step <= 0;
@@ -297,6 +305,7 @@ module top_controller #(
             manager_wr_en <= 0;
             manager_rd_en <= 0;
             manager_wr_matrix_done <= 0;
+            force_error_reg <= 0;
 
             // 根据主状态机 (fsm_state) 进行分支
             case (fsm_state)
@@ -307,6 +316,10 @@ module top_controller #(
                 end
 
                 MATRIX_INPUT: begin
+                    if(illegal_input_seen)begin
+                        force_error_reg <=1'b1;
+                        input_step <=0;
+                end else begin
                     case (input_step)
                         // --- 获取高度 ---
                         0: begin 
@@ -323,7 +336,12 @@ module top_controller #(
                         2: begin 
                             read_fifo <= 0;    
                             rx_matrix_h <= fifo_out_data[2:0]; // 3. 锁存
+                            if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                force_error_reg <= 1'b1; // 高度非法，进入ERROR_STATE
+                                input_step <= 0; // 回到初始步，等待下一次输入
+                            end else begin
                             input_step <= 3;
+                            end
                         end
 
                         // --- 获取宽度 ---
@@ -342,7 +360,13 @@ module top_controller #(
                             rx_row_count <= 0;
                             rx_col_count <= 0;
                             read_fifo <= 0;
+
+                            if(fifo_out_data[2:0]==3'd0||fifo_out_data[2:0]>3'd5)begin
+                                force_error_reg <= 1'b1; // 宽度非法，进入ERROR_STATE
+                                input_step <= 0; // 回到初始步，等待下一次输入
+                            end else begin
                             input_step <= 7;   // 这样可以吗！！！！！�??
+                            end
                         end
 
                         // --- 循环获取矩阵元素 ---
@@ -386,6 +410,7 @@ module top_controller #(
                         end
                     end
                 endcase
+                end
             end
 
                 // ============================================================
@@ -393,6 +418,10 @@ module top_controller #(
                 // ============================================================
                 MATRIX_SHOW: begin
                     // 状�?�机重新设计：偶数步发起读请求，奇数步锁存数�???
+                    if(illegal_input_seen)begin
+                        force_error_reg <=1'b1;
+                        show_step <=0;
+                    end else begin
                     case (show_step)
                         // --- 获取高度 ---
                         0: begin // 步骤0：检查FIFO并请求数�???
@@ -409,7 +438,12 @@ module top_controller #(
                         2: begin // 步骤2：检查FIFO并请求数�???
                             read_fifo <= 0;
                             show_matrix_h <= fifo_out_data[2:0];
+                            if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                force_error_reg <= 1'b1; // 高度非法，进入ERROR_STATE
+                                show_step <= 0; // 回到初始步，等待下一次输入
+                            end else begin
                             show_step <= 3;
+                            end
                         end
                         3: begin // 步骤3：检查FIFO并请求数�???
                             if (!fifo_empty) begin
@@ -424,8 +458,14 @@ module top_controller #(
                         5: begin // 步骤3：锁存宽度数�???
                             show_matrix_w <= fifo_out_data[2:0];
                             show_matrix_id <= 0; // 默认先显�??? ID 0
-                            show_step <= 6;      // 跳转到发送换行符
                             read_fifo <= 0;
+
+                            if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                force_error_reg <= 1'b1; // 宽度非法，进入ERROR_STATE
+                                show_step <= 0; // 回到初始步，等待下一次输入
+                            end else begin
+                            show_step <= 6;      // 跳转到发送换行符
+                            end
                         end
                         
                         // --- �???始显示流�??? ---
@@ -493,6 +533,7 @@ module top_controller #(
                             show_step <= 7; // 继续下一行
                         end
                     endcase
+                    end
                 end
                 OP_SELECT: begin // 在op select阶段下，再次对operation type开启操作
                     case(operation_type)
@@ -977,4 +1018,21 @@ module top_controller #(
             endcase
         end
     end
+
+    // 记录最近一次是否出现过非法输入（非'0'~'9'）
+always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+        illegal_input_seen <= 1'b0;
+    end else begin
+        if (rx_done) begin
+            if (!is_digit) begin
+                // 收到一个非法字符，非0~9
+                illegal_input_seen <= 1'b1;
+            end else begin
+                // 收到一个合法数字，可以认为“错误被纠正”
+                illegal_input_seen <= 1'b0;
+            end
+        end
+    end
+end
 endmodule

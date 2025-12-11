@@ -184,6 +184,7 @@ always @(*) begin
                                 OP_SCALAR_MUL: seg_data0 = CHAR_B;
                                 OP_MATRIX_MUL: seg_data0 = CHAR_C;
                                 OP_CONV:       seg_data0 = CHAR_J;
+                                //非法将跳转至ERROR_STATE,此处只控制显示
                                 default:       seg_data0 = CHAR_NULL;
                             endcase
                         end else begin
@@ -377,7 +378,7 @@ always @(*) begin
                     FUNC_GEN:   next_state = MATRIX_GEN;
                     FUNC_SHOW:  next_state = MATRIX_SHOW;
                     FUNC_CALC:  next_state = OP_SELECT;
-                    //由于func_sw只有2位，default状�?�不会触发，但为了完整�?�，添加default分支
+                    //由于func_sw只有2位，default状态理论上不会触发，但为了完整性，添加default分支
                     default:    next_state = ERROR_STATE;
                 endcase
             end
