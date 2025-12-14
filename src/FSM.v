@@ -6,8 +6,8 @@ module CircuitFSM(
     input wire confirm_btn,              // 确认按键 (Active High)
     input wire [2:0] op_sw,         // 运算类型选择拨码
 
-    input wire oprand_check_done,
-    input wire oprand_check_pass,
+    input wire operand_check_done,
+    input wire operand_check_pass,
 
     output reg error_led,                // 错误LED
     output reg [7:0] seg_data0,           // 数码管段�?? (位序: [a b c d e f g dp])
@@ -24,10 +24,11 @@ parameter   IDLE        = 4'd0,
             MATRIX_GEN  = 4'd3,
             MATRIX_SHOW = 4'd4,
             OP_SELECT   = 4'd5,
-            OPRAND_SELECT = 4'd6,
+            OPERAND_SELECT = 4'd6,
             CALC        = 4'd7,
             ERROR_STATE = 4'd8,
-            FINISH      = 4'd9;
+            FINISH      = 4'd9,
+            OPERAND_ERROR=4'd10;
 
                   
 parameter FUNC_INPUT = 2'b00,
@@ -84,6 +85,18 @@ reg [2:0]  current_digit;  // 当前扫描到第几位�?0,1,2�?
 reg [15:0] scan_div;       // 小分频计数器，用来生成扫描节�?
 
 // 倒计时相�?
+//运算错误倒计时
+reg [7:0] operand_cd_val;
+reg operand_cd_running;
+localparam [7:0] OPERAND_CD_INIT = 8'd10; 
+wire [3:0] operand_cd_tens;
+wire [3:0] operand_cd_ones;
+
+assign operand_cd_tens = (operand_cd_val >= 8'd10) ? 4'd1 : 4'd0;
+assign operand_cd_ones = (operand_cd_val >= 8'd10) ? (operand_cd_val - 8'd10) : operand_cd_val[3:0];
+
+
+
 reg [7:0] countdown_val;      // 倒计时�?? 0~99，先用小范围
 reg [26:0] sec_div;           // 粗略 1 秒分频计数器（根据实际时钟可调）
 reg        sec_tick;          // 1 秒节拍单周期脉冲
@@ -195,7 +208,7 @@ always @(*) begin
                         end
                     end
                 end
-                OPRAND_SELECT: seg_data0 = CHAR_NULL;
+                OPERAND_SELECT: seg_data0 = CHAR_NULL;
                 CALC:          seg_data0 = CHAR_NULL;
                 FINISH:        seg_data0 = CHAR_NULL;
                 ERROR_STATE:   seg_data0 = CHAR_E;
@@ -220,6 +233,20 @@ always @(*) begin
                     4'd9: seg_data1 = NUM_9;
                     default: seg_data1 = CHAR_NULL; 
                 endcase
+            end else if(state == OPERAND_ERROR)begin
+                case (operand_cd_tens)
+                    4'd0: seg_data1 = NUM_0;
+                    4'd1: seg_data1 = NUM_1;
+                    4'd2: seg_data1 = NUM_2;
+                    4'd3: seg_data1 = NUM_3;
+                    4'd4: seg_data1 = NUM_4;
+                    4'd5: seg_data1 = NUM_5;
+                    4'd6: seg_data1 = NUM_6;
+                    4'd7: seg_data1 = NUM_7;
+                    4'd8: seg_data1 = NUM_8;
+                    4'd9: seg_data1 = NUM_9;
+                    default: seg_data1 = CHAR_NULL;
+                endcase
             end else begin
                 // 非MATRIX_INPUT状�?�下，不显示倒计�?
                 seg_data1 = CHAR_NULL;         
@@ -242,6 +269,20 @@ always @(*) begin
                     4'd8: seg_data1 = NUM_8;
                     4'd9: seg_data1 = NUM_9;
                     default: seg_data1 = CHAR_NULL; 
+                endcase
+            end else if(state == OPERAND_ERROR)begin
+                case (operand_cd_ones)
+                    4'd0: seg_data1 = NUM_0;
+                    4'd1: seg_data1 = NUM_1;
+                    4'd2: seg_data1 = NUM_2;
+                    4'd3: seg_data1 = NUM_3;
+                    4'd4: seg_data1 = NUM_4;
+                    4'd5: seg_data1 = NUM_5;
+                    4'd6: seg_data1 = NUM_6;
+                    4'd7: seg_data1 = NUM_7;
+                    4'd8: seg_data1 = NUM_8;
+                    4'd9: seg_data1 = NUM_9;
+                    default: seg_data1 = CHAR_NULL;
                 endcase
             end else begin
                 // 非MATRIX_INPUT状�?�下，不显示倒计�?
@@ -267,7 +308,7 @@ always @(posedge clk or posedge rst) begin
         error_led <= 1'b0;
 
         // 在 ERROR_STATE 亮灯
-        if (state == ERROR_STATE) begin
+        if (state == ERROR_STATE || state == OPERAND_ERROR) begin
             error_led <= 1'b1;
         end
     end
@@ -290,7 +331,31 @@ always @(posedge clk or posedge rst) begin
         end
     end
 end
+//---------------------------运算数倒计时时序----------------------------------------
+always @(posedge clk or posedge rst) begin
+    if (rst) begin
+        operand_cd_val     <= 8'd0;
+        operand_cd_running <= 1'b0;
+    end else begin
+        // 当从 OPRAND_SELECT 跳入 OPRAND_ERROR 的那一拍，初始化倒计时
+        if (state != OPERAND_ERROR && next_state == OPERAND_ERROR) begin
+            operand_cd_val     <= OPERAND_CD_INIT;
+            operand_cd_running <= 1'b1;
+        end
+        else if (state == OPERAND_ERROR && sec_tick && operand_cd_running) begin
+            if (operand_cd_val != 8'd0)
+                operand_cd_val <= operand_cd_val - 1'b1;
+        end
 
+        if(state==OPERAND_ERROR && operand_check_done && !operand_check_pass)begin
+            operand_cd_val <= OPERAND_CD_INIT;
+        end
+        // 如果退出 OPRAND_ERROR，停止计时
+        if (state == OPERAND_ERROR && next_state != OPERAND_ERROR) begin
+            operand_cd_running <= 1'b0;
+        end
+    end
+end
 //---------------------------进入MATRIX_INPUT时初始化倒计�?--------------------------
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
@@ -401,16 +466,23 @@ always @(*) begin
         end
         OP_SELECT: begin
             //由top_controller模块的操作数检测结果决定下一个状态
-            if(oprand_check_done) begin
-                if(oprand_check_pass)begin
+            if(operand_check_done) begin
+                if(operand_check_pass)begin
                     next_state =CALC;
                 end else begin
                     next_state =OP_SELECT;
                 end
             end
         end
-        OPRAND_SELECT: begin
-            if (btn_press) next_state = CALC;
+        OPERAND_SELECT: begin
+            if(operand_check_done)begin
+                if(operand_check_pass)begin
+                    next_state =CALC;
+                end else begin
+                    //运算数不合法，进入运算数错误倒计时状态
+                    next_state =OPERAND_ERROR;
+                end
+            end
         end
         CALC: begin
            
@@ -421,6 +493,18 @@ always @(*) begin
         end
         ERROR_STATE: begin
             if (btn_press) next_state = MENU;
+        end
+        OPERAND_ERROR:begin
+            if(operand_check_done)begin
+                if(operand_check_pass)begin
+                    next_state =CALC;
+                end else begin
+                    next_state =OPERAND_ERROR;
+                end
+            end
+            else if(operand_cd_val == 8'd0)begin
+                next_state = OP_SELECT;
+            end
         end
         default: next_state = IDLE;
     endcase

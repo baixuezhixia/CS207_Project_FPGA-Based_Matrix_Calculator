@@ -61,7 +61,7 @@ module top_controller #(
                 MATRIX_GEN  = 4'd3, // 矩阵生成模式
                 MATRIX_SHOW = 4'd4, // 矩阵显示模式
                 OP_SELECT   = 4'd5, // 运算选择
-                OPRAND_SELECT = 4'd6, // 操作数�?�择
+                OPERAND_SELECT = 4'd6, // 操作数�?�择
                 CALC        = 4'd7, // 计算
                 ERROR_STATE = 4'd8, // 错误状态
                 FINISH      = 4'd9; // 完成状态
@@ -86,8 +86,8 @@ module top_controller #(
         .func_sw(func_sw),      // 连接拨码�??�??
         .confirm_btn(confirm_btn), // 连接确认按钮
         .op_sw(op_sw),     // 连接运算拨码
-        .oprand_check_done(operand_check_done),
-        .oprand_check_pass(operand_check_pass),
+        .operand_check_done(operand_check_done),
+        .operand_check_pass(operand_check_pass),
         .error_led(error_led),  // 输出错误 LED
         .seg_data0(seg_data0),    // 输出数码管段�??
         .seg_data1(seg_data1),
@@ -750,7 +750,7 @@ module top_controller #(
                                             operand_check_done <= 1'b1;
                                             operand_check_pass <= 1'b0;
                                             calc_step <= 0; // 回到初始，等待下一次输入
-                                    end else begin
+                                        end else begin
                                             operand_check_done <= 1'b1;
                                             operand_check_pass <= 1'b1;                                    
                                     // 初始化循环变量
