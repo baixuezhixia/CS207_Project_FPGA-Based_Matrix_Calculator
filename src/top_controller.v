@@ -17,17 +17,25 @@ module top_controller #(
     input wire [2:0] op_sw,      // 运算类型拨码：用?? Calc 阶段选择加法、乘法等
     input wire [1:0] matrix_num,
     input wire clear_data,
-    input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状?）
-    input wire step_btn,         // [新增] 步骤确认按钮：用于计算流程中的确认 (防止与 confirm_btn 冲突)
-    output wire error_led,       // 错误指示灯：状?机进入 ERROR_STATE 时点??
-    output wire [7:0] seg_cs,    // 数码管片选信??
-    output wire [7:0] seg_data0,  // 数码管段选信号（显示当前状?数字）            
+    input wire step_btn,         // [新增] 步骤确认按钮：用于计算流程中的确认 (防止与 confirm_btn 冲突)        
+    input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状�?�）
+    input wire [3:0] cd_sw,    // 用于设置倒计时时长的拨码开关
+    output wire error_led,       // 错误指示灯：状�?�机进入 ERROR_STATE 时点�??
+    output wire [7:0] seg_cs,    // 数码管片选信�??
+    output wire [7:0] seg_data0,  // 数码管段选信号（显示当前状�?�数字）            
     output wire [7:0] seg_data1,  // 数码管段选信号（显示倒计时）
 
     // --- UART 接口 (连接 PC 串口) ---
     input wire rx,           // UART 接收引脚
     output wire tx           // UART 发�?�引�??
 );  
+
+    //错误检测相关变量声明
+    reg force_error_reg;
+    reg illegal_input_seen;
+    reg operand_check_pass;
+    reg operand_check_done;
+
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
     wire rst_n;
     assign rst_n = ~rst;
@@ -53,10 +61,11 @@ module top_controller #(
                 MATRIX_GEN  = 4'd3, // 矩阵生成模式
                 MATRIX_SHOW = 4'd4, // 矩阵显示模式
                 OP_SELECT   = 4'd5, // 运算选择
-                OPRAND_SELECT = 4'd6, // 操作数�?�择
+                OPERAND_ERROR =4'd6, //运算数错误倒计时状态
                 CALC        = 4'd7, // 计算
                 ERROR_STATE = 4'd8, // 错误状态
                 FINISH      = 4'd9; // 完成状态
+                
     // 计算状态
     parameter   OP_TRANSPOSE = 3'd0,
             OP_ADD       = 3'd1,
@@ -92,10 +101,13 @@ module top_controller #(
     CircuitFSM fsm_inst (
         .clk(clk), 
         .rst(rst), 
-        .force_error(1'b0),     // 暂时不强制报�??
+        .force_error(force_error_reg),     //针对top模块的错误检测（FSM中的错误检测已实现）
         .func_sw(func_sw),      // 连接拨码�??�??
         .confirm_btn(confirm_btn), // 连接确认按钮
         .op_sw(op_sw),     // 连接运算拨码
+        .operand_check_done(operand_check_done),
+        .operand_check_pass(operand_check_pass),
+        .operand_cd_cfg(cd_sw), // 连接倒计时拨码
         .error_led(error_led),  // 输出错误 LED
         .seg_data0(seg_data0),    // 输出数码管段�??
         .seg_data1(seg_data1),
@@ -344,6 +356,11 @@ module top_controller #(
     // 计算当前规格下的矩阵数量 (统计 search_result 中 1 的个数)
     assign dim_count_wire = search_result[0] + search_result[1] + search_result[2] + search_result[3];
     // ----------------------------------
+    //========================
+    //“输入非法时重新输入”功能
+    //========================
+    reg [3:0] compute_state;
+
 
     // ========================================================================
     // 9. 主?辑 (Main Always Block)
@@ -356,6 +373,11 @@ module top_controller #(
             manager_wr_en <= 0;
             manager_rd_en <= 0;
             manager_wr_matrix_done <= 0;
+
+            force_error_reg <= 0;
+            illegal_input_seen <= 0;
+            operand_check_pass <= 0;
+            operand_check_done <= 0;
             
             input_step <= 0;
             show_step <= 0;
@@ -391,9 +413,18 @@ module top_controller #(
             manager_wr_en <= 0;
             manager_rd_en <= 0;
             manager_wr_matrix_done <= 0;
+            force_error_reg <= 0;
+            operand_check_done <= 0;
+            operand_check_pass <= 0;
+
+            //加入compute_state变量，用于检测非法输入时的状态保持
+            compute_state =fsm_state; 
+            if(fsm_state ==OP_SELECT || fsm_state ==OPERAND_ERROR)begin
+                compute_state =OP_SELECT;
+            end
 
             // 根据主状态机 (fsm_state) 进行分支
-            case (fsm_state)
+            case (compute_state)
                 // 如果在菜单或空闲，重置子状�?�机步骤
                 IDLE, MENU: begin
                     input_step <= 0;
@@ -405,9 +436,14 @@ module top_controller #(
                     dim_input_step <= 0;
                     match_list_step <= 0;
                     confirm_step <= 0;
+                    calc_step <= 0;
                 end
 
                 MATRIX_INPUT: begin
+                    if(illegal_input_seen)begin
+                        force_error_reg <=1'b1;
+                        input_step <=0;
+                end else begin
                     case (input_step)
                         // --- 获取高度 ---
                         0: begin 
@@ -424,7 +460,12 @@ module top_controller #(
                         2: begin 
                             read_fifo <= 0;    
                             rx_matrix_h <= fifo_out_data[2:0]; // 3. 锁存
+                            if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                force_error_reg <= 1'b1; // 高度非法，进入ERROR_STATE
+                                input_step <= 0; // 回到初始步，等待下一次输入
+                            end else begin
                             input_step <= 3;
+                            end
                         end
 
                         // --- 获取宽度 ---
@@ -443,7 +484,13 @@ module top_controller #(
                             rx_row_count <= 0;
                             rx_col_count <= 0;
                             read_fifo <= 0;
+
+                            if(fifo_out_data[2:0]==3'd0||fifo_out_data[2:0]>3'd5)begin
+                                force_error_reg <= 1'b1; // 宽度非法，进入ERROR_STATE
+                                input_step <= 0; // 回到初始步，等待下一次输入
+                            end else begin
                             input_step <= 7;   // 这样可以吗！！！！！�??
+                            end
                         end
 
                         // --- 循环获取矩阵元素 ---
@@ -487,6 +534,7 @@ module top_controller #(
                         end
                     end
                 endcase
+                end
             end
 
                 MATRIX_GEN: begin
@@ -597,6 +645,10 @@ module top_controller #(
                 // ============================================================
                 MATRIX_SHOW: begin
                     // 状�?�机重新设计：偶数步发起读请求，奇数步锁存数�???
+                    if(illegal_input_seen)begin
+                        force_error_reg <=1'b1;
+                        show_step <=0;
+                    end else begin
                     case (show_step)
                         // --- 获取高度 ---
                         0: begin // 步骤0：检查FIFO并请求数�???
@@ -613,7 +665,12 @@ module top_controller #(
                         2: begin // 步骤2：检查FIFO并请求数�???
                             read_fifo <= 0;
                             show_matrix_h <= fifo_out_data[2:0];
+                            if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                force_error_reg <= 1'b1; // 高度非法，进入ERROR_STATE
+                                show_step <= 0; // 回到初始步，等待下一次输入
+                            end else begin
                             show_step <= 3;
+                            end
                         end
                         3: begin // 步骤3：检查FIFO并请求数�???
                             if (!fifo_empty) begin
@@ -628,8 +685,14 @@ module top_controller #(
                         5: begin // 步骤3：锁存宽度数�???
                             show_matrix_w <= fifo_out_data[2:0];
                             show_matrix_id <= 0; // 默认先显�??? ID 0
-                            show_step <= 6;      // 跳转到发送换行符
                             read_fifo <= 0;
+
+                            if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                force_error_reg <= 1'b1; // 宽度非法，进入ERROR_STATE
+                                show_step <= 0; // 回到初始步，等待下一次输入
+                            end else begin
+                            show_step <= 6;      // 跳转到发送换行符
+                            end
                         end
                         
                         // --- �???始显示流�??? ---
@@ -697,6 +760,7 @@ module top_controller #(
                             show_step <= 7; // 继续下一行
                         end
                     endcase
+                    end
                 end
                 OP_SELECT: begin // 在op select阶段下，再次对operation type开启操作
                     case(op_ui_state)
@@ -1031,15 +1095,35 @@ module top_controller #(
 
                         // --- 6. Validate ---
                         OP_VALIDATE: begin
-                            // Simple validation
-                            if (operation_type == OP_MATRIX_MUL) begin
-                                if (matrix1_w != matrix2_h) begin
-                                    // Error
-                                    op_ui_state <= OP_SHOW_ALL_INFO; 
-                                end else begin
-                                    op_ui_state <= OP_READY_TO_CALC;
-                                end
-                            end else begin
+                            if(operation_type==OP_MATRIX_MUL)begin
+                                if(matrix1_h==0||matrix1_h>5||matrix1_w==0||matrix1_w>5||
+                                   matrix2_h==0||matrix2_h>5||matrix2_w==0||matrix2_w>5||
+                                   matrix1_w!=matrix2_h)begin
+                                    operand_check_done<=1'b1;
+                                    operand_check_pass<=1'b0;
+                                    op_ui_state<=OP_SHOW_ALL_INFO;
+                                   end else begin
+                                    operand_check_done<=1'b1;
+                                    operand_check_pass<=1'b1;
+                                    op_ui_state<=OP_READY_TO_CALC;
+                                   end
+                            end
+                            else if(operation_type==OP_ADD)begin
+                                if(matrix1_h==0||matrix1_h>5||matrix1_w==0||matrix1_w>5||
+                                   matrix2_h==0||matrix2_h>5||matrix2_w==0||matrix2_w>5||
+                                   matrix1_h!=matrix2_h||matrix1_w!=matrix2_w)begin
+                                    operand_check_done<=1'b1;
+                                    operand_check_pass<=1'b0;
+                                    op_ui_state<=OP_SHOW_ALL_INFO;
+                                   end else begin
+                                    operand_check_done<=1'b1;
+                                    operand_check_pass<=1'b1;
+                                    op_ui_state<=OP_READY_TO_CALC;
+                                   end
+                            end
+                            else begin
+                                operand_check_done <= 1'b1;
+                                operand_check_pass <= 1'b1;
                                 op_ui_state <= OP_READY_TO_CALC;
                             end
                         end
@@ -1367,4 +1451,21 @@ module top_controller #(
             endcase
         end
     end
+
+    // 记录最近一次是否出现过非法输入（非'0'~'9'）
+always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+        illegal_input_seen <= 1'b0;
+    end else begin
+        if (rx_done) begin
+            if (!is_digit) begin
+                // 收到一个非法字符，非0~9
+                illegal_input_seen <= 1'b1;
+            end else begin
+                // 收到一个合法数字，可以认为“错误被纠正”
+                illegal_input_seen <= 1'b0;
+            end
+        end
+    end
+end
 endmodule
