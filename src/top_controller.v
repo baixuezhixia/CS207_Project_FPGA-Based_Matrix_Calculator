@@ -13,14 +13,15 @@ module top_controller #(
     input wire rst,          // 复位信号 (高电平有效，EGO1 板载按钮通常为按下高电平)
     
     // --- FSM 控制接口 (连接板载�???关和按钮) ---
-    input wire [1:0] func_sw,    // 功能选择拨码�??00=Input, 01=Gen, 10=Show, 11=Calc
-    input wire [2:0] op_sw,      // 运算类型拨码：用�?? Calc 阶段选择加法、乘法等
+    input wire [1:0] func_sw,    // 功能选择拨码??00=Input, 01=Gen, 10=Show, 11=Calc
+    input wire [2:0] op_sw,      // 运算类型拨码：用?? Calc 阶段选择加法、乘法等
     input wire [1:0] matrix_num,
     input wire clear_data,
-    input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状�?�）
-    output wire error_led,       // 错误指示灯：状�?�机进入 ERROR_STATE 时点�??
-    output wire [7:0] seg_cs,    // 数码管片选信�??
-    output wire [7:0] seg_data0,  // 数码管段选信号（显示当前状�?�数字）            
+    input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状?）
+    input wire step_btn,         // [新增] 步骤确认按钮：用于计算流程中的确认 (防止与 confirm_btn 冲突)
+    output wire error_led,       // 错误指示灯：状?机进入 ERROR_STATE 时点??
+    output wire [7:0] seg_cs,    // 数码管片选信??
+    output wire [7:0] seg_data0,  // 数码管段选信号（显示当前状?数字）            
     output wire [7:0] seg_data1,  // 数码管段选信号（显示倒计时）
 
     // --- UART 接口 (连接 PC 串口) ---
@@ -62,6 +63,24 @@ module top_controller #(
             OP_SCALAR_MUL= 3'd2,
             OP_MATRIX_MUL= 3'd3,
             OP_CONV      = 3'd4;
+
+    // [新增] 组合逻辑：直接读取 op_sw 判断是否为双操作数运算 (加法 或 矩阵乘法)
+    // 这样设计非常方便，无需时钟驱动，状态变化立即可见
+    wire is_binary_op;
+    assign is_binary_op = (op_sw == OP_ADD) || (op_sw == OP_MATRIX_MUL);
+
+    parameter   OP_SHOW_ALL_INFO = 4'd0,     // 2.4.2 显示所有已存矩阵信息
+                OP_WAIT_DIM_INPUT = 4'd1,    // 2.4.3.a 输入 m n
+                OP_SHOW_MATCH_LIST = 4'd2,   // 2.4.3.b 显示匹配矩阵并编号
+                OP_WAIT_ID_SELECT = 4'd3,    // 2.4.3.c 用户选编号
+                OP_VALIDATE = 4'd4,          // 2.4.3.e 合法性校验
+                OP_READY_TO_CALC = 4'd5,
+                OP_WAIT_DIM_INPUT2    = 4'd6,    // 2.4.4.a 输入 m n
+                OP_SHOW_MATCH_LIST2 = 4'd7,   // 2.4.4.b 显示匹配矩阵并编号
+                OP_WAIT_ID_SELECT2 = 4'd8,     // 进入 CALC
+                OP_CONFIRMATION = 4'd9;        // [新增] 确认状态
+    reg [4:0] op_ui_state;
+
 
 
     // ========================================================================
@@ -132,9 +151,9 @@ module top_controller #(
         else
             tx_start_delayed <= read_tx_fifo;
     end
-
+    wire tx_fifo_full;
     // 实例化发�??? FIFO (缓冲我们要发的数�???)
-    sync_fifo #(.BUF_SIZE(512), .CNT_WIDTH(10), .BUF_WIDTH(8)) tx_fifo (
+    sync_fifo #(.BUF_SIZE(2048), .CNT_WIDTH(12), .BUF_WIDTH(8)) tx_fifo (
         .i_clk(clk), 
         .i_rst(rst_n), 
         .i_w_en(tx_fifo_wr_en), // 写端口由我们的状态机控制
@@ -143,7 +162,7 @@ module top_controller #(
         .i_data(tx_fifo_wr_data), 
         .o_data(tx_fifo_rd_data), 
         .o_buf_empty(tx_fifo_empty), 
-        .o_buf_full() // 暂时不处理满标志，假设发送�?�度够快或数据量不大
+        .o_buf_full(tx_fifo_full) // 暂时不处理满标志，假设发送�?�度够快或数据量不大
     );
 
     // ========================================================================
@@ -221,6 +240,8 @@ module top_controller #(
     reg manager_wr_matrix_done; // 写入完成信号（用于翻转内部指针）
     reg [2:0] manager_wr_done_h, manager_wr_done_w; // 完成写入的矩阵尺�??
 
+    reg [2:0] search_height, search_width;
+    wire [3:0] search_result;
     // 实例化内存管理器
     matrix_memory_manager mem_manager (
         .clk(clk), .rst_n(rst_n), .clear_all_data(clear_data),
@@ -232,7 +253,8 @@ module top_controller #(
         .rd_id(manager_rd_id), .rd_row(manager_rd_row), .rd_col(manager_rd_col), .rd_data(manager_rd_data),
         // 控制信号连接
         .wr_matrix_done(manager_wr_matrix_done), .wr_done_height(manager_wr_done_h), .wr_done_width(manager_wr_done_w),
-        .active_slot_num(matrix_num_reg)
+        .active_slot_num(matrix_num_reg), .search_height(search_height), .search_width(search_width),
+        .search_result(search_result)
     );
 
 
@@ -298,8 +320,33 @@ module top_controller #(
     reg[3:0] conv_step_inner;
     reg[3:0] trans_step;
 
+    // --- Added for Selection Flow & Timer ---
+    reg [3:0] dim_input_step;
+    reg [3:0] match_list_step;
+    reg [1:0] check_id_iter;
+    reg [2:0] print_r, print_c;
+    reg [1:0] selected_matrix_id1, selected_matrix_id2;
+    reg [2:0] matrix1_h, matrix1_w, matrix2_h, matrix2_w;
+    reg [3:0] confirm_step;
+    
+    // Timer Signals
+    reg timer_en;
+    reg timer_load;
+    wire [3:0] time_left;
+    wire is_timeout;
+    reg [3:0] config_countdown_time;
+
+    // --- Added for OP_SHOW_ALL_INFO ---
+    reg [4:0] info_step;
+    reg [2:0] info_h, info_w;
+    reg [7:0] total_matrices;
+    wire [2:0] dim_count_wire;
+    // 计算当前规格下的矩阵数量 (统计 search_result 中 1 的个数)
+    assign dim_count_wire = search_result[0] + search_result[1] + search_result[2] + search_result[3];
+    // ----------------------------------
+
     // ========================================================================
-    // 9. 主�?�辑 (Main Always Block)
+    // 9. 主?辑 (Main Always Block)
     // ========================================================================
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -315,6 +362,8 @@ module top_controller #(
             gen_step <= 0;
             calc_step <= 0;
             gen_num <= 0;
+
+            op_ui_state <= 0;
             
             rx_matrix_h <= 0; rx_matrix_w <= 0;
             rx_row_count <= 0; rx_col_count <= 0;
@@ -323,6 +372,16 @@ module top_controller #(
             show_matrix_h <= 0; show_matrix_w <= 0;
             show_matrix_id <= 0;
             show_row_count <= 0; show_col_count <= 0;
+            
+            info_step <= 0; // Reset info_step
+            
+            // Reset new registers
+            dim_input_step <= 0;
+            match_list_step <= 0;
+            confirm_step <= 0;
+            config_countdown_time <= 4'd10; // Default 10s
+            timer_en <= 0;
+            timer_load <= 0;
         end else begin
             // --- 默认逻辑：脉冲信号自动归�?? ---
             // 这些信号只需要维持一个周期高电平，所以默认设�?? 0
@@ -339,6 +398,13 @@ module top_controller #(
                 IDLE, MENU: begin
                     input_step <= 0;
                     show_step <= 0;
+
+                    // [新增] 重置 OP_SELECT 子状态机的变量
+                    op_ui_state <= OP_SHOW_ALL_INFO; 
+                    info_step <= 0;
+                    dim_input_step <= 0;
+                    match_list_step <= 0;
+                    confirm_step <= 0;
                 end
 
                 MATRIX_INPUT: begin
@@ -481,6 +547,7 @@ module top_controller #(
                         end
                         7: begin
                             manager_wr_en <= 0;
+                            gen_step <= 8;
                         end
                         // --- 循环获取矩阵元素 ---
                         // 7: begin
@@ -513,7 +580,6 @@ module top_controller #(
                                         rx_col_count <= 0;
                                         gen_step <= 7;
                                     end
-                                    gen_step <= 0; 
                                 end else begin
                                     rx_row_count <= rx_row_count + 1;
                                     gen_step <= 7;
@@ -527,7 +593,7 @@ module top_controller #(
             end
 
                 // ============================================================
-                // MATRIX SHOW 逻辑 (已修�?? FIFO 读取延迟问题)
+                // MATRIX SHOW 逻辑 (已修?? FIFO 读取延迟问题)
                 // ============================================================
                 MATRIX_SHOW: begin
                     // 状�?�机重新设计：偶数步发起读请求，奇数步锁存数�???
@@ -633,485 +699,633 @@ module top_controller #(
                     endcase
                 end
                 OP_SELECT: begin // 在op select阶段下，再次对operation type开启操作
-                    case(operation_type)
-                        OP_ADD: begin
-                            case(calc_step)
-                                0: begin // Request height from FIFO
-                                if (!fifo_empty) begin
-                                    read_fifo <= 1;
-                                    calc_step <= 1;
+                    case(op_ui_state)
+                        OP_SHOW_ALL_INFO: begin
+                            case(info_step)
+                                0: begin // Init
+                                    info_h <= 1;
+                                    info_w <= 1;
+                                    total_matrices <= 0;
+                                    info_step <= 1;
                                 end
-                            end
-                            1: begin // Wait cycle
-                                read_fifo <= 0;
-                                calc_step <= 2;
-                            end
-                            2: begin // Latch height
-                                read_fifo <= 0;
-                                add_matrix_h <= fifo_out_data[2:0];
-                                calc_step <= 3;
-                            end
-                            
-                            // Step 3-5: Reuse FIFO reading logic to get matrix width
-                            3: begin // 获取矩阵宽度
-                                if (!fifo_empty) begin
-                                    read_fifo <= 1;
-                                    calc_step <= 4;
+                                1: begin // Set search params
+                                    search_height <= info_h;
+                                    search_width <= info_w;
+                                    info_step <= 2;
                                 end
-                            end
-                            4: begin // Wait cycle
-                                read_fifo <= 0;
-                                calc_step <= 5;
-                            end
-                            5: begin // 存储矩阵宽度
-                                read_fifo <= 0;
-                                add_matrix_w <= fifo_out_data[2:0];
-                                add_row_count <= 0;
-                                add_col_count <= 0;
-                                // yyy : 初始化为0所以最后检查到为width-1的时候处理下一行
-                                calc_step <= 6; // Move to computation phase
-                            end
-                            
-                            // Step 6+: Perform addition using memory manager
-                            6: begin // Read first operand (Matrix 0)
-                                manager_rd_en <= 1; //这里矩阵读取使能了
-                                manager_rd_id <= 0; // First matrix
-                                // 然后矩阵长款也被获取(之前latch的部分)
-                                manager_rd_h <= add_matrix_h;
-                                manager_rd_w <= add_matrix_w;
-                                manager_rd_row <= add_row_count;
-                                manager_rd_col <= add_col_count;
-                                calc_step <= 7;
-                            end
-                            7: begin // Wait for read data
-                                manager_rd_en <= 0;
-                                calc_step <= 8;
-                            end
-                            8: begin // Store first operand
-                                add_operand_a <= manager_rd_data;
-                                
-                                // Read second operand (Matrix 1)
-                                manager_rd_en <= 1;
-                                manager_rd_id <= 1; // Second matrix
-                                manager_rd_h <= add_matrix_h; // YYY ： 好像是manager类里面设计了连续的读入所以需要一直读取
-                                manager_rd_w <= add_matrix_w;
-                                manager_rd_row <= add_row_count;
-                                manager_rd_col <= add_col_count;
-                                calc_step <= 9;
-                            end
-                            9: begin // Wait for read data
-                                manager_rd_en <= 0;
-                                calc_step <= 10;
-                            end
-                            10: begin // Store second operand and compute sum
-                                add_operand_b <= manager_rd_data;
-                                
-                                // Write result to Matrix 2 (result matrix)
-                                manager_wr_en <= 1; // YYY : 现在已经可以写入
-                                // yyy : 实际运算发生地方
-                                manager_wr_data <= add_operand_a + add_operand_b;
-                                manager_wr_h <= add_matrix_h;
-                                manager_wr_w <= add_matrix_w;
-                                manager_wr_row <= add_row_count;
-                                manager_wr_col <= add_col_count;
-                                calc_step <= 11;
-                            end
-                            11: begin // Advance to next element
-                                manager_wr_en <= 0;
-                                
-                                // Check if we've completed the current row
-                                if (add_col_count == add_matrix_w - 1) begin
-                                    add_col_count <= 0;
-                                    // Check if we've completed all rows
-                                    if (add_row_count == add_matrix_h - 1) begin
-                                        // Addition complete, return to initial step
-                                        calc_step <= 0;
-                                        // TODO: Transition to appropriate state (e.g., FINISH or MATRIX_SHOW)
+                                2: begin // Accumulate total
+                                    total_matrices <= total_matrices + dim_count_wire;
+                                    if (info_w == 5) begin
+                                        info_w <= 1;
+                                        if (info_h == 5) begin
+                                            info_step <= 3; 
+                                        end else begin
+                                            info_h <= info_h + 1;
+                                            info_step <= 1;
+                                        end
                                     end else begin
-                                        // Move to next row
-                                        add_row_count <= add_row_count + 1;
-                                        calc_step <= 6;
+                                        info_w <= info_w + 1;
+                                        info_step <= 1;
                                     end
-                                end else begin
-                                    // Move to next column
-                                    add_col_count <= add_col_count + 1;
-                                    calc_step <= 6;
                                 end
+                                3: begin // Print Total Count
+                                    tx_fifo_wr_en <= 1;
+                                    if (total_matrices >= 10) begin
+                                        tx_fifo_wr_data <= (total_matrices / 10) + 8'h30;
+                                        info_step <= 20;
+                                    end else begin
+                                        tx_fifo_wr_data <= total_matrices + 8'h30;
+                                        info_step <= 4;
+                                    end
+                                end
+                                20: begin
+                                    tx_fifo_wr_en <= 1;
+                                    tx_fifo_wr_data <= (total_matrices % 10) + 8'h30;
+                                    info_step <= 4;
+                                end
+                                4: begin // Print Newline
+                                    tx_fifo_wr_en <= 1;
+                                    tx_fifo_wr_data <= 8'h0A;
+                                    info_h <= 1;
+                                    info_w <= 1;
+                                    info_step <= 5;
+                                end
+                                5: begin // Set search params for details
+                                    search_height <= info_h;
+                                    search_width <= info_w;
+                                    info_step <= 6;
+                                end
+                                6: begin // Check and Print
+                                    if (dim_count_wire > 0) begin
+                                        // Print m
+                                        tx_fifo_wr_en <= 1;
+                                        tx_fifo_wr_data <= info_h + 8'h30;
+                                        info_step <= 7;
+                                    end else begin
+                                        info_step <= 12; // Skip
+                                    end
+                                end
+                                7: begin // *
+                                    tx_fifo_wr_en <= 1;
+                                    tx_fifo_wr_data <= 8'h2A; 
+                                    info_step <= 8;
+                                end
+                                8: begin // n
+                                    tx_fifo_wr_en <= 1;
+                                    tx_fifo_wr_data <= info_w + 8'h30;
+                                    info_step <= 9;
+                                end
+                                9: begin // *
+                                    tx_fifo_wr_en <= 1;
+                                    tx_fifo_wr_data <= 8'h2A;
+                                    info_step <= 10;
+                                end
+                                10: begin // x
+                                    tx_fifo_wr_en <= 1;
+                                    tx_fifo_wr_data <= dim_count_wire + 8'h30;
+                                    info_step <= 11;
+                                end
+                                11: begin // Space
+                                    tx_fifo_wr_en <= 1;
+                                    tx_fifo_wr_data <= 8'h20;
+                                    info_step <= 12;
+                                end
+                                12: begin // Loop control
+                                    tx_fifo_wr_en <= 0;
+                                    if (info_w == 5) begin
+                                        info_w <= 1;
+                                        if (info_h == 5) begin
+                                            info_step <= 13;
+                                        end else begin
+                                            info_h <= info_h + 1;
+                                            info_step <= 5;
+                                        end
+                                    end else begin
+                                        info_w <= info_w + 1;
+                                        info_step <= 5;
+                                    end
+                                end
+                                13: begin // Finish
+                                    tx_fifo_wr_en <= 1;
+                                    tx_fifo_wr_data <= 8'h0A; // Final newline
+                                    op_ui_state <= OP_WAIT_DIM_INPUT; // Changed from OP_READY_TO_CALC
+                                    dim_input_step <= 0;
                                 end
                             endcase
                         end
-                        OP_MATRIX_MUL: begin // I want 6 nums, id, height, width, id, height, 
-                            case(calc_step)
-                                // 0-9: 读取参数
-                                0: begin // 读取第一个矩阵ID
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 1;
-                                    end
-                                end
-                                1: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 2;
-                                end
-                                2: begin
-                                    read_fifo <= 0;
-                                    mm_id1 <= fifo_out_data[2:0];
-                                    calc_step <= 3;
-                                end
-                                3: begin // 步骤0：检查FIFO并请求数�?
-                                if (!fifo_empty) begin
-                                    read_fifo <= 1;
-                                    calc_step <= 4;
-                                end
-                                end
-                                4: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 5;
-                                end
-                                // --- 获取宽度 ---
-                                5: begin // 步骤2：检查FIFO并请求数�?
-                                    read_fifo <= 0;
-                                    mm_id1_height <= fifo_out_data[2:0];
-                                    calc_step <= 6;
-                                end
-                                6: begin // 读取第一个矩阵宽度
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 7;
-                                    end
-                                end
-                                7: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 8;
-                                end
-                                8: begin
-                                    mm_id1_width <= fifo_out_data[2:0];
-                                    calc_step <= 9;
-                                end
-                                9: begin // 读取第二个矩阵ID
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 10;
-                                    end
-                                end
-                                10: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 11;
-                                end
-                                11: begin
-                                    mm_id2 <= fifo_out_data[2:0];
-                                    calc_step <= 12;
-                                end
-                                12: begin // 读取第二个矩阵高度
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 13;
-                                    end
-                                end
-                                13: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 14;
-                                end
-                                14: begin
-                                    mm_id2_height <= fifo_out_data[2:0];
-                                    calc_step <= 15;
-                                end
-                                15: begin // 读取第二个矩阵宽度
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 16;
-                                    end
-                                end
-                                16: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 17;
-                                end
-                                17: begin
-                                    mm_id2_width <= fifo_out_data[2:0];
-                                    // 初始化循环变量
-                                    mm_row <= 0;
-                                    mm_col <= 0;
-                                    mm_k <= 0;
-                                    mm_acc <= 0;
-                                    calc_step <= 20;
-                                end
 
-                                // 20+: 三重循环实现矩阵乘法
-                                20: begin // 读A
-                                    manager_rd_en <= 1;
-                                    manager_rd_id <= mm_id1;
-                                    manager_rd_h <= mm_id1_height;
-                                    manager_rd_w <= mm_id1_width;
-                                    manager_rd_row <= mm_row;
-                                    manager_rd_col <= mm_k;
-                                    calc_step <= 21;
+                        // --- 1. Input Dimensions for Matrix 1 ---
+                        OP_WAIT_DIM_INPUT: begin
+                            case(dim_input_step)
+                                0: begin // Print 'M'
+                                    tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4D; // 'M'
+                                    dim_input_step <= 10;
                                 end
-                                21: begin // 等待A
-                                    manager_rd_en <= 0;
-                                    calc_step <= 22;
+                                10: begin // Print '>'
+                                    tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; // '>'
+                                    dim_input_step <= 11; // [修复] 跳转到新的等待步骤 11，而不是回 0
                                 end
-                                22: begin // 存A，读B
-                                    mm_a <= manager_rd_data;
-                                    manager_rd_en <= 1;
-                                    manager_rd_id <= mm_id2;
-                                    manager_rd_h <= mm_id2_height;
-                                    manager_rd_w <= mm_id2_width;
-                                    manager_rd_row <= mm_k;
-                                    manager_rd_col <= mm_col;
-                                    calc_step <= 23;
-                                end
-                                23: begin // 等待B
-                                    manager_rd_en <= 0;
-                                    calc_step <= 24;
-                                end
-                                24: begin // 累加
-                                    mm_b <= manager_rd_data;
-                                    mm_acc <= mm_acc + mm_a * manager_rd_data;
-                                    // 判断k是否到头
-                                    if (mm_k == mm_id1_width - 1) begin
-                                        calc_step <= 25;
-                                    end else begin
-                                        mm_k <= mm_k + 1;
-                                        calc_step <= 20;
+                                11: begin // [修复] 原来的步骤 0 改为 11 (Request height / Wait for input)
+                                    tx_fifo_wr_en <= 0;
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        dim_input_step <= 1;
                                     end
                                 end
-                                25: begin // 写结果
-                                    manager_wr_en <= 1;
-                                    manager_wr_data <= mm_acc[7:0]; // 只取低8位
-                                    manager_wr_h <= mm_id1_height;
-                                    manager_wr_w <= mm_id2_width;
-                                    manager_wr_row <= mm_row;
-                                    manager_wr_col <= mm_col;
-                                    calc_step <= 26;
+                                1: begin read_fifo <= 0; dim_input_step <= 2; end
+                                2: begin 
+                                    matrix1_h <= fifo_out_data[2:0]; 
+                                    dim_input_step <= 3; 
                                 end
-                                26: begin // 归零写使能，准备下一个元素
-                                    manager_wr_en <= 0;
-                                    mm_acc <= 0;
-                                    mm_k <= 0;
-                                    // 判断列是否到头
-                                    if (mm_col == mm_id2_width - 1) begin
-                                        mm_col <= 0;
-                                        // 判断行是否到头
-                                        if (mm_row == mm_id1_height - 1) begin
-                                            calc_step <= 0; // 结束，回到初始
-                                            // 可选：跳转到FINISH或其它状态
+                                3: begin // Print 'N'
+                                    tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4E; // 'N'
+                                    dim_input_step <= 13;
+                                end
+                                13: begin // Print '>'
+                                    tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; // '>'
+                                    dim_input_step <= 4;
+                                end
+                                4: begin // Request width
+                                    tx_fifo_wr_en <= 0;
+                                    if (!fifo_empty) begin
+                                        read_fifo <= 1;
+                                        dim_input_step <= 5;
+                                    end
+                                end
+                                5: begin read_fifo <= 0; dim_input_step <= 6; end
+                                6: begin 
+                                    matrix1_w <= fifo_out_data[2:0]; 
+                                    dim_input_step <= 0;
+                                    op_ui_state <= OP_SHOW_MATCH_LIST;
+                                    match_list_step <= 0;
+                                end
+                            endcase
+                        end
+
+                        // --- 2. Show List & Select Matrix 1 ---
+                        OP_SHOW_MATCH_LIST: begin
+                            case (match_list_step)
+                                0: begin
+                                    search_height <= matrix1_h;
+                                    search_width  <= matrix1_w;
+                                    check_id_iter <= 0;
+                                    match_list_step <= 1;
+                                end
+                                1: begin // Check if ID exists
+                                    if (search_result[check_id_iter] == 1'b1) begin
+                                        tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h49; // 'I'
+                                        match_list_step <= 2;
+                                    end else begin
+                                        match_list_step <= 10; // Next ID
+                                    end
+                                end
+                                2: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h44; match_list_step <= 3; end // 'D'
+                                3: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; match_list_step <= 4; end // ' '
+                                4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= check_id_iter + 8'h30; match_list_step <= 5; end
+                                5: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3A; match_list_step <= 6; end // ':'
+                                6: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; match_list_step <= 7; end // '\n'
+                                7: begin print_r <= 0; print_c <= 0; match_list_step <= 8; end
+                                8: begin // Read Memory
+                                    manager_rd_en <= 1;
+                                    manager_rd_id <= check_id_iter;
+                                    manager_rd_h  <= search_height;
+                                    manager_rd_w  <= search_width;
+                                    manager_rd_row <= print_r;
+                                    manager_rd_col <= print_c;
+                                    match_list_step <= 12;
+                                end
+                                12: begin manager_rd_en <= 0; match_list_step <= 9; end
+                                9: begin // Print Data
+                                    tx_fifo_wr_en <= 1;
+                                    if (manager_rd_data < 10) tx_fifo_wr_data <= manager_rd_data + 8'h30;
+                                    else tx_fifo_wr_data <= 8'h41 + (manager_rd_data - 10);
+                                    match_list_step <= 13;
+                                end
+                                13: begin // Loop
+                                    tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20;
+                                    if (print_c == search_width - 1) begin
+                                        tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A;
+                                        print_c <= 0;
+                                        if (print_r == search_height - 1) match_list_step <= 10;
+                                        else begin print_r <= print_r + 1; match_list_step <= 8; end
+                                    end else begin
+                                        print_c <= print_c + 1; match_list_step <= 8;
+                                    end
+                                end
+                                10: begin // Next ID
+                                    tx_fifo_wr_en <= 0;
+                                    if (check_id_iter == 3) match_list_step <= 15;
+                                    else begin check_id_iter <= check_id_iter + 1; match_list_step <= 1; end
+                                end
+                                15: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h53; match_list_step <= 16; end // S
+                                16: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h45; match_list_step <= 17; end // E
+                                17: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4C; match_list_step <= 18; end // L
+                                18: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; match_list_step <= 19; end // >
+                                19: begin
+                                    tx_fifo_wr_en <= 0;
+                                    if (!fifo_empty) begin read_fifo <= 1; match_list_step <= 20; end
+                                end
+                                20: begin read_fifo <= 0; match_list_step <= 21; end
+                                21: begin
+                                    if (fifo_out_data <= 3 && search_result[fifo_out_data[1:0]] == 1'b1) begin
+                                        selected_matrix_id1 <= fifo_out_data[1:0];
+                                        
+                                        // [修改] 使用新的组合逻辑信号 is_binary_op 来决定流程
+                                        // 如果是双操作数运算 (Add/Mul)，去输入第二个矩阵尺寸
+                                        // 否则 (Transpose/Scalar)，直接去确认
+                                        if (is_binary_op) begin
+                                            op_ui_state <= OP_WAIT_DIM_INPUT2;
+                                            dim_input_step <= 0;
                                         end else begin
-                                            mm_row <= mm_row + 1;
+                                            op_ui_state <= OP_CONFIRMATION;
+                                            confirm_step <= 0;
+                                        end
+                                        // match_list_step <= 0; // [修复] 移除此行，防止状态切换未生效时导致列表重印循环
+                                    end else begin
+                                        match_list_step <= 15; // Retry
+                                    end
+                                end
+                            endcase
+                        end
+
+                        // --- 3. Input Dimensions for Matrix 2 (Binary Ops) ---
+                        OP_WAIT_DIM_INPUT2: begin
+                            case(dim_input_step)
+                                0: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4D; dim_input_step <= 10; end // M
+                                10: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 1; end // >
+                                1: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 2; end end
+                                2: begin read_fifo <= 0; dim_input_step <= 3; end
+                                3: begin matrix2_h <= fifo_out_data[2:0]; dim_input_step <= 4; end
+                                4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4E; dim_input_step <= 14; end // N
+                                14: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 5; end // >
+                                5: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 6; end end
+                                6: begin read_fifo <= 0; dim_input_step <= 7; end
+                                7: begin 
+                                    matrix2_w <= fifo_out_data[2:0]; 
+                                    dim_input_step <= 0;
+                                    op_ui_state <= OP_SHOW_MATCH_LIST2;
+                                    match_list_step <= 0;
+                                end
+                            endcase
+                        end
+
+                        // --- 4. Show List & Select Matrix 2 ---
+                        OP_SHOW_MATCH_LIST2: begin
+                            // Reuse logic structure, just different storage
+                            case (match_list_step)
+                                0: begin
+                                    search_height <= matrix2_h;
+                                    search_width  <= matrix2_w;
+                                    check_id_iter <= 0;
+                                    match_list_step <= 1;
+                                end
+                                1: begin if (search_result[check_id_iter] == 1'b1) begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h49; match_list_step <= 2; end else match_list_step <= 10; end
+                                2: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h44; match_list_step <= 3; end
+                                3: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; match_list_step <= 4; end
+                                4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= check_id_iter + 8'h30; match_list_step <= 5; end
+                                5: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3A; match_list_step <= 6; end
+                                6: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; match_list_step <= 7; end
+                                7: begin print_r <= 0; print_c <= 0; match_list_step <= 8; end
+                                8: begin manager_rd_en <= 1; manager_rd_id <= check_id_iter; manager_rd_h <= search_height; manager_rd_w <= search_width; manager_rd_row <= print_r; manager_rd_col <= print_c; match_list_step <= 12; end
+                                12: begin manager_rd_en <= 0; match_list_step <= 9; end
+                                9: begin tx_fifo_wr_en <= 1; if (manager_rd_data < 10) tx_fifo_wr_data <= manager_rd_data + 8'h30; else tx_fifo_wr_data <= 8'h41 + (manager_rd_data - 10); match_list_step <= 13; end
+                                13: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; if (print_c == search_width - 1) begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; print_c <= 0; if (print_r == search_height - 1) match_list_step <= 10; else begin print_r <= print_r + 1; match_list_step <= 8; end end else begin print_c <= print_c + 1; match_list_step <= 8; end end
+                                10: begin tx_fifo_wr_en <= 0; if (check_id_iter == 3) match_list_step <= 15; else begin check_id_iter <= check_id_iter + 1; match_list_step <= 1; end end
+                                15: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h53; match_list_step <= 16; end
+                                16: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h45; match_list_step <= 17; end
+                                17: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4C; match_list_step <= 18; end
+                                18: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; match_list_step <= 19; end
+                                19: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; match_list_step <= 20; end end
+                                20: begin read_fifo <= 0; match_list_step <= 21; end
+                                21: begin
+                                    if (fifo_out_data <= 3 && search_result[fifo_out_data[1:0]] == 1'b1) begin
+                                        selected_matrix_id2 <= fifo_out_data[1:0];
+                                        op_ui_state <= OP_CONFIRMATION;
+                                        confirm_step <= 0;
+                                        // match_list_step <= 0; // [修复] 移除此行
+                                    end else begin
+                                        match_list_step <= 15;
+                                    end
+                                end
+                            endcase
+                        end
+
+                        // --- 5. Confirmation ---
+                        OP_CONFIRMATION: begin // Replaced OP_VALIDATE with Confirmation first
+                            if (confirm_step == 0) begin
+                                // timer_load <= 1; timer_en <= 0; // [Timer Removed]
+                                confirm_step <= 1;
+                                tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3F; // '?'
+                            end else begin
+                                // timer_load <= 0; timer_en <= 1; // [Timer Removed]
+                                // if (is_timeout) begin // [Timer Removed]
+                                //     op_ui_state <= OP_SHOW_ALL_INFO; // Timeout reset
+                                //     timer_en <= 0;
+                                // end else 
+                                if (step_btn) begin // [修改] 使用 step_btn 替代 confirm_btn
+                                    op_ui_state <= OP_VALIDATE;
+                                    // timer_en <= 0; // [Timer Removed]
+                                end
+                            end
+                        end
+
+                        // --- 6. Validate ---
+                        OP_VALIDATE: begin
+                            // Simple validation
+                            if (operation_type == OP_MATRIX_MUL) begin
+                                if (matrix1_w != matrix2_h) begin
+                                    // Error
+                                    op_ui_state <= OP_SHOW_ALL_INFO; 
+                                end else begin
+                                    op_ui_state <= OP_READY_TO_CALC;
+                                end
+                            end else begin
+                                op_ui_state <= OP_READY_TO_CALC;
+                            end
+                        end
+
+                        OP_READY_TO_CALC: begin
+                            case(operation_type) // This starts the calculation procedure, some prior steps are needed.
+                                OP_ADD: begin
+                                    case(calc_step)
+                                        // Simplified OP_ADD using pre-selected IDs
+                                        0: begin // Read first operand
+                                            manager_rd_en <= 1;
+                                            manager_rd_id <= selected_matrix_id1;
+                                            manager_rd_h <= matrix1_h;
+                                            manager_rd_w <= matrix1_w;
+                                            manager_rd_row <= add_row_count;
+                                            manager_rd_col <= add_col_count;
+                                            calc_step <= 1;
+                                        end
+                                        1: begin manager_rd_en <= 0; calc_step <= 2; end
+                                        2: begin 
+                                            add_operand_a <= manager_rd_data;
+                                            manager_rd_en <= 1;
+                                            manager_rd_id <= selected_matrix_id2;
+                                            manager_rd_h <= matrix1_h; // Add requires same dims
+                                            manager_rd_w <= matrix1_w;
+                                            manager_rd_row <= add_row_count;
+                                            manager_rd_col <= add_col_count;
+                                            calc_step <= 3;
+                                        end
+                                        3: begin manager_rd_en <= 0; calc_step <= 4; end
+                                        4: begin 
+                                            add_operand_b <= manager_rd_data;
+                                            manager_wr_en <= 1;
+                                            manager_wr_data <= add_operand_a + add_operand_b;
+                                            manager_wr_h <= matrix1_h;
+                                            manager_wr_w <= matrix1_w;
+                                            manager_wr_row <= add_row_count;
+                                            manager_wr_col <= add_col_count;
+                                            calc_step <= 10; // [修改] 跳转到打印步骤
+                                        end
+                                        10: begin // [新增] 打印结果
+                                            manager_wr_en <= 0;
+                                            tx_fifo_wr_en <= 1;
+                                            // 简单打印：如果小于10直接打数字，否则打字母(Hex)
+                                            if ((add_operand_a + add_operand_b) < 10)
+                                                tx_fifo_wr_data <= (add_operand_a + add_operand_b) + 8'h30;
+                                            else
+                                                tx_fifo_wr_data <= 8'h41 + ((add_operand_a + add_operand_b) - 10);
+                                            calc_step <= 11;
+                                        end
+                                        11: begin // [新增] 打印空格
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= 8'h20;
+                                            calc_step <= 5;
+                                        end
+                                        5: begin 
+                                            manager_wr_en <= 0;
+                                            tx_fifo_wr_en <= 0;
+                                            if (add_col_count == matrix1_w - 1) begin
+                                                // [新增] 换行打印
+                                                tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A;
+                                                
+                                                add_col_count <= 0;
+                                                if (add_row_count == matrix1_h - 1) begin
+                                                    manager_wr_matrix_done <= 1;
+                                                    manager_wr_done_h <= matrix1_h;
+                                                    manager_wr_done_w <= matrix1_w;
+                                                    calc_step <= 0;
+                                                    op_ui_state <= OP_SHOW_ALL_INFO; // Done
+                                                end else begin
+                                                    add_row_count <= add_row_count + 1;
+                                                    calc_step <= 0;
+                                                end
+                                            end else begin
+                                                add_col_count <= add_col_count + 1;
+                                                calc_step <= 0;
+                                            end
+                                        end
+                                    endcase
+                                end
+                                OP_MATRIX_MUL: begin 
+                                    // Simplified OP_MATRIX_MUL using pre-selected IDs
+                                    case(calc_step)
+                                        0: begin // Init
+                                            mm_row <= 0; mm_col <= 0; mm_k <= 0; mm_acc <= 0;
                                             calc_step <= 20;
                                         end
-                                    end else begin
-                                        mm_col <= mm_col + 1;
-                                        calc_step <= 20;
-                                    end
+                                        20: begin // Read A
+                                            manager_rd_en <= 1;
+                                            manager_rd_id <= selected_matrix_id1;
+                                            manager_rd_h <= matrix1_h;
+                                            manager_rd_w <= matrix1_w;
+                                            manager_rd_row <= mm_row;
+                                            manager_rd_col <= mm_k;
+                                            calc_step <= 21;
+                                        end
+                                        21: begin manager_rd_en <= 0; calc_step <= 22; end
+                                        22: begin 
+                                            mm_a <= manager_rd_data;
+                                            manager_rd_en <= 1;
+                                            manager_rd_id <= selected_matrix_id2;
+                                            manager_rd_h <= matrix2_h;
+                                            manager_rd_w <= matrix2_w;
+                                            manager_rd_row <= mm_k;
+                                            manager_rd_col <= mm_col;
+                                            calc_step <= 23;
+                                        end
+                                        23: begin manager_rd_en <= 0; calc_step <= 24; end
+                                        24: begin 
+                                            mm_b <= manager_rd_data;
+                                            mm_acc <= mm_acc + mm_a * manager_rd_data;
+                                            if (mm_k == matrix1_w - 1) calc_step <= 25;
+                                            else begin mm_k <= mm_k + 1; calc_step <= 20; end
+                                        end
+                                        25: begin 
+                                            manager_wr_en <= 1;
+                                            manager_wr_data <= mm_acc[7:0];
+                                            manager_wr_h <= matrix1_h;
+                                            manager_wr_w <= matrix2_w;
+                                            manager_wr_row <= mm_row;
+                                            manager_wr_col <= mm_col;
+                                            calc_step <= 26;
+                                        end
+                                        26: begin 
+                                            manager_wr_en <= 0;
+                                            mm_acc <= 0; mm_k <= 0;
+                                            if (mm_col == matrix2_w - 1) begin
+                                                mm_col <= 0;
+                                                if (mm_row == matrix1_h - 1) begin
+                                                    manager_wr_matrix_done <= 1;
+                                                    manager_wr_done_h <= matrix1_h;
+                                                    manager_wr_done_w <= matrix2_w;
+                                                    calc_step <= 0;
+                                                    op_ui_state <= OP_SHOW_ALL_INFO;
+                                                end else begin
+                                                    mm_row <= mm_row + 1;
+                                                    calc_step <= 20;
+                                                end
+                                            end else begin
+                                                mm_col <= mm_col + 1;
+                                                calc_step <= 20;
+                                            end
+                                        end
+                                    endcase
                                 end
-                            endcase
-                        end
-                        OP_SCALAR_MUL: begin // I want an int input, then id, height, width
-                            case(calc_step)
-                                // 0-11: 读取参数 (Scalar, ID, H, W)
-                                0: begin // 读取标量值
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 1;
-                                    end
-                                end
-                                1: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 2;
-                                end
-                                2: begin
-                                    scalar_val <= fifo_out_data;
-                                    calc_step <= 3;
-                                end
-                                3: begin // 读取矩阵ID
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 4;
-                                    end
-                                end
-                                4: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 5;
-                                end
-                                5: begin
-                                    scalar_matrix_id <= fifo_out_data[2:0];
-                                    calc_step <= 6;
-                                end
-                                6: begin // 读取高度
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 7;
-                                    end
-                                end
-                                7: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 8;
-                                end
-                                8: begin
-                                    scalar_matrix_h <= fifo_out_data[2:0];
-                                    calc_step <= 9;
-                                end
-                                9: begin // 读取宽度
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 10;
-                                    end
-                                end
-                                10: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 11;
-                                end
-                                11: begin
-                                    scalar_matrix_w <= fifo_out_data[2:0];
-                                    scalar_row <= 0;
-                                    scalar_col <= 0;
-                                    calc_step <= 12;
-                                end
-
-                                // 12+: 遍历矩阵进行乘法
-                                12: begin // 读源矩阵
-                                    manager_rd_en <= 1;
-                                    manager_rd_id <= scalar_matrix_id;
-                                    manager_rd_h <= scalar_matrix_h;
-                                    manager_rd_w <= scalar_matrix_w;
-                                    manager_rd_row <= scalar_row;
-                                    manager_rd_col <= scalar_col;
-                                    calc_step <= 13;
-                                end
-                                13: begin // 等待数据
-                                    manager_rd_en <= 0;
-                                    calc_step <= 14;
-                                end
-                                14: begin // 计算并写入结果
-                                    manager_wr_en <= 1;
-                                    manager_wr_data <= manager_rd_data * scalar_val; // 截断取低8位
-                                    manager_wr_h <= scalar_matrix_h;
-                                    manager_wr_w <= scalar_matrix_w;
-                                    manager_wr_row <= scalar_row;
-                                    manager_wr_col <= scalar_col;
-                                    calc_step <= 15;
-                                end
-                                15: begin // 循环控制
-                                    manager_wr_en <= 0;
-                                    if (scalar_col == scalar_matrix_w - 1) begin
-                                        scalar_col <= 0;
-                                        if (scalar_row == scalar_matrix_h - 1) begin
-                                            // 完成
-                                            manager_wr_matrix_done <= 1;
-                                            manager_wr_done_h <= scalar_matrix_h;
-                                            manager_wr_done_w <= scalar_matrix_w;
-                                            calc_step <= 0;
-                                        end else begin
-                                            scalar_row <= scalar_row + 1;
+                                OP_SCALAR_MUL: begin // [修改] 适配新的 UI 流程
+                                    case(calc_step)
+                                        // 0: 提示输入标量
+                                        0: begin 
+                                            tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h53; // 'S'
+                                            calc_step <= 1;
+                                        end
+                                        1: begin 
+                                            tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; // '>'
+                                            calc_step <= 2;
+                                        end
+                                        2: begin // 等待输入
+                                            tx_fifo_wr_en <= 0;
+                                            if (!fifo_empty) begin
+                                                read_fifo <= 1;
+                                                calc_step <= 3;
+                                            end
+                                        end
+                                        3: begin
+                                            read_fifo <= 0;
+                                            calc_step <= 4;
+                                        end
+                                        4: begin
+                                            scalar_val <= fifo_out_data;
+                                            // 使用之前选好的矩阵参数
+                                            scalar_matrix_id <= selected_matrix_id1;
+                                            scalar_matrix_h <= matrix1_h;
+                                            scalar_matrix_w <= matrix1_w;
+                                            scalar_row <= 0;
+                                            scalar_col <= 0;
                                             calc_step <= 12;
                                         end
-                                    end else begin
-                                        scalar_col <= scalar_col + 1;
-                                        calc_step <= 12;
-                                    end
-                                end
-                            endcase
-                        end
-                        OP_TRANSPOSE: begin // I want id, height, width
-                            case(calc_step)
-                                // 0-8: 读取参数 (ID, H, W)
-                                0: begin // 读取矩阵ID
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 1;
-                                    end
-                                end
-                                1: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 2;
-                                end
-                                2: begin
-                                    trans_matrix_id <= fifo_out_data[2:0];
-                                    calc_step <= 3;
-                                end
-                                3: begin // 读取高度
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 4;
-                                    end
-                                end
-                                4: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 5;
-                                end
-                                5: begin
-                                    trans_matrix_h <= fifo_out_data[2:0];
-                                    calc_step <= 6;
-                                end
-                                6: begin // 读取宽度
-                                    if (!fifo_empty) begin
-                                        read_fifo <= 1;
-                                        calc_step <= 7;
-                                    end
-                                end
-                                7: begin
-                                    read_fifo <= 0;
-                                    calc_step <= 8;
-                                end
-                                8: begin
-                                    trans_matrix_w <= fifo_out_data[2:0];
-                                    trans_row <= 0;
-                                    trans_col <= 0;
-                                    calc_step <= 9;
-                                end
 
-                                // 9+: 遍历矩阵进行转置
-                                9: begin // 读源矩阵 (r, c)
-                                    manager_rd_en <= 1;
-                                    manager_rd_id <= trans_matrix_id;
-                                    manager_rd_h <= trans_matrix_h;
-                                    manager_rd_w <= trans_matrix_w;
-                                    manager_rd_row <= trans_row;
-                                    manager_rd_col <= trans_col;
-                                    calc_step <= 10;
+                                        // 12+: 遍历矩阵进行乘法
+                                        12: begin // 读源矩阵
+                                            manager_rd_en <= 1;
+                                            manager_rd_id <= scalar_matrix_id;
+                                            manager_rd_h <= scalar_matrix_h;
+                                            manager_rd_w <= scalar_matrix_w;
+                                            manager_rd_row <= scalar_row;
+                                            manager_rd_col <= scalar_col;
+                                            calc_step <= 13;
+                                        end
+                                        13: begin // 等待数据
+                                            manager_rd_en <= 0;
+                                            calc_step <= 14;
+                                        end
+                                        14: begin // 计算并写入结果
+                                            manager_wr_en <= 1;
+                                            manager_wr_data <= manager_rd_data * scalar_val; // 截断取低8位
+                                            manager_wr_h <= scalar_matrix_h;
+                                            manager_wr_w <= scalar_matrix_w;
+                                            manager_wr_row <= scalar_row;
+                                            manager_wr_col <= scalar_col;
+                                            calc_step <= 15;
+                                        end
+                                        15: begin // 循环控制
+                                            manager_wr_en <= 0;
+                                            if (scalar_col == scalar_matrix_w - 1) begin
+                                                scalar_col <= 0;
+                                                if (scalar_row == scalar_matrix_h - 1) begin
+                                                    // 完成
+                                                    manager_wr_matrix_done <= 1;
+                                                    manager_wr_done_h <= scalar_matrix_h;
+                                                    manager_wr_done_w <= scalar_matrix_w;
+                                                    calc_step <= 0;
+                                                    op_ui_state <= OP_SHOW_ALL_INFO;
+                                                end else begin
+                                                    scalar_row <= scalar_row + 1;
+                                                    calc_step <= 12;
+                                                end
+                                            end else begin
+                                                scalar_col <= scalar_col + 1;
+                                                calc_step <= 12;
+                                            end
+                                        end
+                                    endcase
                                 end
-                                10: begin // 等待数据
-                                    manager_rd_en <= 0;
-                                    calc_step <= 11;
-                                end
-                                11: begin // 写入结果 (c, r) -> 注意行列互换
-                                    manager_wr_en <= 1;
-                                    manager_wr_data <= manager_rd_data;
-                                    manager_wr_h <= trans_matrix_w; // 结果高度 = 源宽度
-                                    manager_wr_w <= trans_matrix_h; // 结果宽度 = 源高度
-                                    manager_wr_row <= trans_col;    // 结果行 = 源列
-                                    manager_wr_col <= trans_row;    // 结果列 = 源行
-                                    calc_step <= 12;
-                                end
-                                12: begin // 循环控制 (遍历源矩阵的维度)
-                                    manager_wr_en <= 0;
-                                    if (trans_col == trans_matrix_w - 1) begin
-                                        trans_col <= 0;
-                                        if (trans_row == trans_matrix_h - 1) begin
-                                            // 完成
-                                            manager_wr_matrix_done <= 1;
-                                            manager_wr_done_h <= trans_matrix_w; // 结果尺寸
-                                            manager_wr_done_w <= trans_matrix_h;
-                                            calc_step <= 0;
-                                        end else begin
-                                            trans_row <= trans_row + 1;
+                                OP_TRANSPOSE: begin // I want id, height, width
+                                    case(calc_step)
+                                        0: begin // Use selected ID
+                                            trans_matrix_id <= selected_matrix_id1;
+                                            trans_matrix_h <= matrix1_h;
+                                            trans_matrix_w <= matrix1_w;
+                                            trans_row <= 0; trans_col <= 0;
                                             calc_step <= 9;
                                         end
-                                    end else begin
-                                        trans_col <= trans_col + 1;
-                                        calc_step <= 9;
-                                    end
+                                        9: begin // 读源矩阵 (r, c)
+                                            manager_rd_en <= 1;
+                                            manager_rd_id <= trans_matrix_id;
+                                            manager_rd_h <= trans_matrix_h;
+                                            manager_rd_w <= trans_matrix_w;
+                                            manager_rd_row <= trans_row;
+                                            manager_rd_col <= trans_col;
+                                            calc_step <= 10;
+                                        end
+                                        10: begin // 等待数据
+                                            manager_rd_en <= 0;
+                                            calc_step <= 11;
+                                        end
+                                        11: begin // 写入转置位置 (c, r)
+                                            manager_wr_en <= 1;
+                                            manager_wr_data <= manager_rd_data;
+                                            manager_wr_h <= trans_matrix_w; // 结果高度 = 源宽度
+                                            manager_wr_w <= trans_matrix_h; // 结果宽度 = 源高度
+                                            manager_wr_row <= trans_col;    // 结果行 = 源列
+                                            manager_wr_col <= trans_row;    // 结果列 = 源行
+                                            calc_step <= 12;
+                                        end
+                                        12: begin // 循环控制 (遍历源矩阵的维度)
+                                            manager_wr_en <= 0;
+                                            if (trans_col == trans_matrix_w - 1) begin
+                                                trans_col <= 0;
+                                                if (trans_row == trans_matrix_h - 1) begin
+                                                    // 完成
+                                                    manager_wr_matrix_done <= 1;
+                                                    manager_wr_done_h <= trans_matrix_w; // 结果尺寸
+                                                    manager_wr_done_w <= trans_matrix_h;
+                                                    calc_step <= 0;
+                                                    op_ui_state <= OP_SHOW_ALL_INFO;
+                                                end else begin
+                                                    trans_row <= trans_row + 1;
+                                                    calc_step <= 9;
+                                                end
+                                            end else begin
+                                                trans_col <= trans_col + 1;
+                                                calc_step <= 9;
+                                            end
+                                        end
+                                    endcase
+                                end
+                                OP_CONV: begin
+                                    // 卷积
+                                end
+                                default: begin
+                                    // 啥事也别干
                                 end
                             endcase
                         end
-                        OP_CONV: begin
-                            // 卷积
-                        end
-                        default: begin
-                            // 啥事也别干
-                        end
                     endcase
-                    end
+                end
             endcase
         end
     end

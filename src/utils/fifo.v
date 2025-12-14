@@ -16,7 +16,7 @@ module sync_fifo#(parameter BUF_SIZE=128, CNT_WIDTH=8, BUF_WIDTH=8) (
     // 由于 BUF_SIZE=128, BUF_WIDTH=8, $clog2(128)=7, CNT_WIDTH=8
     //localparam CNT_WIDTH = 8;
     reg [CNT_WIDTH-1:0] fifo_cnt;
-    reg [6:0] r_ptr, w_ptr; // 7位宽度，0-127索引
+    reg [CNT_WIDTH-1:0] r_ptr, w_ptr; // 7位宽度，0-127索引
     reg [BUF_WIDTH-1:0] buf_mem[0:BUF_SIZE-1];
  
      

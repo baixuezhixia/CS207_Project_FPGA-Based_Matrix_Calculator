@@ -25,6 +25,10 @@ module matrix_memory_manager #(
     input  wire [2:0]  rd_col,     // Column of the element to read
     output wire [7:0]  rd_data,    // Data read from memory
 
+    input  wire [2:0]  search_height,
+    input  wire [2:0]  search_width,
+    output wire [3:0]  search_result, 
+
     // --- Control Signals ---
     input  wire        wr_matrix_done,  // 写完一个矩阵拉高一拍
     input  wire [2:0]  wr_done_height,  // 刚写完的矩阵尺寸
@@ -90,24 +94,76 @@ module matrix_memory_manager #(
     //================================================================
     reg [1:0] fifo_ptr [0:4][0:4]; // 2 bit，可表示 0~3
 
+    reg [3:0] valid_matrix [0:4][0:4]; // 记录每个尺寸组内已存矩阵数（0~4）
+    reg [3:0] slot_written_flag [0:4][0:4];
+
     integer ii, jj;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            for (ii = 0; ii < 5; ii = ii + 1)
-                for (jj = 0; jj < 5; jj = jj + 1)
+            for (ii = 0; ii < 5; ii = ii + 1) begin
+                for (jj = 0; jj < 5; jj = jj + 1) begin
                     fifo_ptr[ii][jj] <= 2'd0;
-        end else if (wr_matrix_done) begin
-            if (wr_done_height > 0 && wr_done_height <= 5 &&
-                wr_done_width  > 0 && wr_done_width  <= 5) begin
-                // 在 0..active_slot_num 范围内循环（active_slot_num <= 3）
-                if (fifo_ptr[wr_done_height-1][wr_done_width-1] == active_slot_num)
-                    fifo_ptr[wr_done_height-1][wr_done_width-1] <= 2'd0;
-                else
-                    fifo_ptr[wr_done_height-1][wr_done_width-1]
-                        <= fifo_ptr[wr_done_height-1][wr_done_width-1] + 2'd1;
+                    valid_matrix[ii][jj] <= 4'd0;
+                    slot_written_flag[ii][jj] <= 4'd0;
+                end
+            end
+        end else if (clear_all_data) begin
+            for (ii = 0; ii < 5; ii = ii + 1) begin
+                for (jj = 0; jj < 5; jj = jj + 1) begin
+                    fifo_ptr[ii][jj] <= 2'd0;
+                    valid_matrix[ii][jj] <= 4'd0;
+                    slot_written_flag[ii][jj] <= 4'd0;
+                end
+            end
+        end else begin
+            // --- 1. 处理写数据 (Update Valid Matrix) ---
+            if (wr_en) begin
+                if (wr_height > 0 && wr_height <= 5 && 
+                    wr_width > 0 && wr_width <= 5) begin
+                    
+                    // 检查当前 Slot 是否是本轮第一次写入
+                    if (slot_written_flag[wr_height-1][wr_width-1][fifo_ptr[wr_height-1][wr_width-1]] == 1'b0) begin
+                        // 第一次写入：覆盖旧状态 (Reset & Set)
+                        valid_matrix[wr_height-1][wr_width-1][fifo_ptr[wr_height-1][wr_width-1]] 
+                            <= (wr_data != 8'd0);
+                        // 标记为已写入
+                        slot_written_flag[wr_height-1][wr_width-1][fifo_ptr[wr_height-1][wr_width-1]] 
+                            <= 1'b1;
+                    end else begin
+                        // 后续写入：累积状态 (Accumulate / OR)
+                        if (wr_data != 8'd0)
+                            valid_matrix[wr_height-1][wr_width-1][fifo_ptr[wr_height-1][wr_width-1]] 
+                                <= 1'b1;
+                    end
+                end
+            end
+
+            // --- 2. 处理矩阵写完成 (Update FIFO Ptr & Clear Next Slot) ---
+            if (wr_matrix_done) begin
+                if (wr_done_height > 0 && wr_done_height <= 5 &&
+                    wr_done_width  > 0 && wr_done_width  <= 5) begin
+                    
+                    // 更新指针，并清除“下一个”Slot 的 written_flag，使其准备好接收新矩阵
+                    if (fifo_ptr[wr_done_height-1][wr_done_width-1] == active_slot_num) begin
+                        fifo_ptr[wr_done_height-1][wr_done_width-1] <= 2'd0;
+                        slot_written_flag[wr_done_height-1][wr_done_width-1][0] <= 1'b0;
+                    end else begin
+                        fifo_ptr[wr_done_height-1][wr_done_width-1] 
+                            <= fifo_ptr[wr_done_height-1][wr_done_width-1] + 2'd1;
+                        slot_written_flag[wr_done_height-1][wr_done_width-1][fifo_ptr[wr_done_height-1][wr_done_width-1] + 1] <= 1'b0;
+                    end
+                end
             end
         end
     end
+
+
+
+    // --- Search Output Logic ---
+    // 组合逻辑输出查询结果
+    assign search_result = (search_height > 0 && search_height <= 5 && 
+                            search_width  > 0 && search_width  <= 5) ? 
+                            valid_matrix[search_height-1][search_width-1] : 4'b0;
 
     //================================================================
     // 4. 地址计算（读 / 写）
