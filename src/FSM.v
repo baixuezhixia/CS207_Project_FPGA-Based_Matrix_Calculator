@@ -9,6 +9,7 @@ module CircuitFSM(
     input wire operand_check_done,
     input wire operand_check_pass,
 
+    output reg [3:0] operand_cd_cfg, // 运算数倒计时配置
     output reg error_led,                // 错误LED
     output reg [7:0] seg_data0,           // 数码管段�?? (位序: [a b c d e f g dp])
     output reg [7:0] seg_data1,          
@@ -87,9 +88,13 @@ reg [15:0] scan_div;       // 小分频计数器，用来生成扫描节�?
 //运算错误倒计时
 reg [7:0] operand_cd_val;
 reg operand_cd_running;
-localparam [7:0] OPERAND_CD_INIT = 8'd10; 
 wire [3:0] operand_cd_tens;
 wire [3:0] operand_cd_ones;
+//将cd_sw配置控制在5~15s，防止非法配置
+wire [3:0] operand_cd_cfg_clamped;
+assign operand_cd_cfg_clamped = (operand_cd_cfg < 4'd5) ? 4'd5 :
+                                 (operand_cd_cfg > 4'd15) ? 4'd15 :
+                                 operand_cd_cfg;
 
 assign operand_cd_tens = (operand_cd_val >= 8'd10) ? 4'd1 : 4'd0;
 assign operand_cd_ones = (operand_cd_val >= 8'd10) ? (operand_cd_val - 8'd10) : operand_cd_val[3:0];
@@ -337,7 +342,7 @@ always @(posedge clk or posedge rst) begin
     end else begin
         // 当从 OPRAND_SELECT 跳入 OPRAND_ERROR 的那一拍，初始化倒计时
         if (state != OPERAND_ERROR && next_state == OPERAND_ERROR) begin
-            operand_cd_val     <= OPERAND_CD_INIT;
+            operand_cd_val     <= {4'd0, operand_cd_cfg_clamped}; // 使用拨码开关设定的倒计时
             operand_cd_running <= 1'b1;
         end
         else if (state == OPERAND_ERROR && sec_tick && operand_cd_running) begin
@@ -346,7 +351,7 @@ always @(posedge clk or posedge rst) begin
         end
 
         if(state==OPERAND_ERROR && operand_check_done && !operand_check_pass)begin
-            operand_cd_val <= OPERAND_CD_INIT;
+            operand_cd_val <= {4'd0, operand_cd_cfg_clamped}; // 使用拨码开关设定的倒计时
         end
         // 如果退出 OPRAND_ERROR，停止计时
         if (state == OPERAND_ERROR && next_state != OPERAND_ERROR) begin

@@ -51,4 +51,9 @@ set_property -dict {PACKAGE_PIN D2 IOSTANDARD LVCMOS33} [get_ports seg_data1[1]]
 set_property -dict {PACKAGE_PIN H2 IOSTANDARD LVCMOS33} [get_ports seg_data1[0]]
 
 
+set_property -dict {PACKAGE_PIN U3 IOSTANDARD LVCMOS33} [get_ports {cd_sw[3]}]
+set_property -dict {PACKAGE_PIN U2 IOSTANDARD LVCMOS33} [get_ports {cd_sw[2]}]
+set_property -dict {PACKAGE_PIN V2 IOSTANDARD LVCMOS33} [get_ports {cd_sw[1]}]
+set_property -dict {PACKAGE_PIN V5 IOSTANDARD LVCMOS33} [get_ports {cd_sw[0]}]
+
 set_false_path -from [get_ports rst]

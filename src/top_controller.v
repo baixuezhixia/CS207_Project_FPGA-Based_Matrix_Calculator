@@ -18,6 +18,7 @@ module top_controller #(
     input wire [1:0] matrix_num,
     input wire clear_data,
     input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状�?�）
+    input wire [3:0] cd_sw,    // 用于设置倒计时时长的拨码开关
     output wire error_led,       // 错误指示灯：状�?�机进入 ERROR_STATE 时点�??
     output wire [7:0] seg_cs,    // 数码管片选信�??
     output wire [7:0] seg_data0,  // 数码管段选信号（显示当前状�?�数字）            
@@ -89,6 +90,7 @@ module top_controller #(
         .op_sw(op_sw),     // 连接运算拨码
         .operand_check_done(operand_check_done),
         .operand_check_pass(operand_check_pass),
+        .operand_cd_cfg(cd_sw), // 连接倒计时拨码
         .error_led(error_led),  // 输出错误 LED
         .seg_data0(seg_data0),    // 输出数码管段�??
         .seg_data1(seg_data1),
