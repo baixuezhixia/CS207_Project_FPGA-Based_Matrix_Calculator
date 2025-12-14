@@ -35,8 +35,6 @@ module top_controller #(
     reg operand_check_pass;
     reg operand_check_done;
 
-
-
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
     wire rst_n;
     assign rst_n = ~rst;
@@ -338,6 +336,7 @@ module top_controller #(
                 IDLE, MENU: begin
                     input_step <= 0;
                     show_step <= 0;
+                    calc_step <= 0;
                 end
 
                 MATRIX_INPUT: begin
@@ -564,6 +563,7 @@ module top_controller #(
                     case(operation_type)
                         OP_ADD: begin
                             case(calc_step)
+                            //---------------读取高度------------------
                                 0: begin // Request height from FIFO
                                 if (!fifo_empty) begin
                                     read_fifo <= 1;
@@ -574,8 +574,7 @@ module top_controller #(
                                 read_fifo <= 0;
                                 calc_step <= 2;
                             end
-                            2: begin // Latch height
-                                read_fifo <= 0;
+                            2: begin // Latch height                       
                                 add_matrix_h <= fifo_out_data[2:0];
                                 calc_step <= 3;
                             end
@@ -592,25 +591,27 @@ module top_controller #(
                                 calc_step <= 5;
                             end
                             5: begin // 存储矩阵宽度
-                                read_fifo <= 0;
                                 add_matrix_w <= fifo_out_data[2:0];
                                 add_row_count <= 0;
                                 add_col_count <= 0;
+                                calc_step <=  6;
+                            end
+                            6:begin
                                 //-------------合法性检查-------------
                                 if(add_matrix_h==3'd0 || add_matrix_h>3'd5 || 
-                                fifo_out_data[2:0]==3'd0 || fifo_out_data[2:0]>3'd5)begin
+                                add_matrix_w == 3'd0 || add_matrix_w > 3'd5 )begin
                                     operand_check_done <= 1'b1;
                                     operand_check_pass <= 1'b0; 
                                     calc_step <= 0; 
                                 end else begin
                                     operand_check_done <= 1'b1;
                                     operand_check_pass <= 1'b1; 
-                                    calc_step <= 6;
+                                    calc_step <= 7;
                                 end
                             end
                             
                             // Step 6+: Perform addition using memory manager
-                            6: begin // Read first operand (Matrix 0)
+                            7: begin // Read first operand (Matrix 0)
                                 manager_rd_en <= 1; //这里矩阵读取使能了
                                 manager_rd_id <= 0; // First matrix
                                 // 然后矩阵长款也被获取(之前latch的部分)
@@ -618,15 +619,14 @@ module top_controller #(
                                 manager_rd_w <= add_matrix_w;
                                 manager_rd_row <= add_row_count;
                                 manager_rd_col <= add_col_count;
-                                calc_step <= 7;
-                            end
-                            7: begin // Wait for read data
-                                manager_rd_en <= 0;
                                 calc_step <= 8;
                             end
-                            8: begin // Store first operand
+                            8: begin // Wait for read data
+                                manager_rd_en <= 0;
+                                calc_step <= 9;
+                            end
+                            9: begin // Store first operand
                                 add_operand_a <= manager_rd_data;
-                                
                                 // Read second operand (Matrix 1)
                                 manager_rd_en <= 1;
                                 manager_rd_id <= 1; // Second matrix
@@ -634,15 +634,14 @@ module top_controller #(
                                 manager_rd_w <= add_matrix_w;
                                 manager_rd_row <= add_row_count;
                                 manager_rd_col <= add_col_count;
-                                calc_step <= 9;
-                            end
-                            9: begin // Wait for read data
-                                manager_rd_en <= 0;
                                 calc_step <= 10;
                             end
-                            10: begin // Store second operand and compute sum
+                            10: begin // Wait for read data
+                                manager_rd_en <= 0;
+                                calc_step <= 11;
+                            end
+                            11: begin // Store second operand and compute sum
                                 add_operand_b <= manager_rd_data;
-                                
                                 // Write result to Matrix 2 (result matrix)
                                 manager_wr_en <= 1; // YYY : 现在已经可以写入
                                 // yyy : 实际运算发生地方
@@ -651,9 +650,9 @@ module top_controller #(
                                 manager_wr_w <= add_matrix_w;
                                 manager_wr_row <= add_row_count;
                                 manager_wr_col <= add_col_count;
-                                calc_step <= 11;
+                                calc_step <= 12;
                             end
-                            11: begin // Advance to next element
+                            12: begin // Advance to next element
                                 manager_wr_en <= 0;
                                 
                                 // Check if we've completed the current row
@@ -667,12 +666,12 @@ module top_controller #(
                                     end else begin
                                         // Move to next row
                                         add_row_count <= add_row_count + 1;
-                                        calc_step <= 6;
+                                        calc_step <= 7;
                                     end
                                 end else begin
                                     // Move to next column
                                     add_col_count <= add_col_count + 1;
-                                    calc_step <= 6;
+                                    calc_step <= 7;
                                 end
                                 end
                             endcase
@@ -691,7 +690,7 @@ module top_controller #(
                                     calc_step <= 2;
                                 end
                                 2: begin
-                                    read_fifo <= 0;
+                                
                                     mm_id1 <= fifo_out_data[2:0];
                                     calc_step <= 3;
                                 end
@@ -707,7 +706,6 @@ module top_controller #(
                                 end
                                 // --- 获取宽度 ---
                                 5: begin // 步骤2：检查FIFO并请求数�?
-                                    read_fifo <= 0;
                                     mm_id1_height <= fifo_out_data[2:0];
                                     calc_step <= 6;
                                 end
@@ -763,13 +761,15 @@ module top_controller #(
                                     read_fifo <= 0;
                                     calc_step <= 17;
                                 end
-                                17: begin
-                                    mm_id2_width <= fifo_out_data[2:0];
+                                17:begin
+                                    mm_id2_width <= fifo_out_data[2:0];//只负责锁存，不判断
+                                    calc_step <= 18;
+                                end
+                                18: begin
                                     if (mm_id1_height == 3'd0 || mm_id1_height > 3'd5 ||
                                         mm_id1_width == 3'd0 || mm_id1_width > 3'd5 ||
                                         mm_id2_height == 3'd0 || mm_id2_height > 3'd5 ||
                                         mm_id2_width == 3'd0 || mm_id2_width > 3'd5 ||
-                                        fifo_out_data[2:0] ==3'd0 || fifo_out_data[2:0] > 3'd5 ||
                                         mm_id1_width != mm_id2_height) begin
                                             operand_check_done <= 1'b1;
                                             operand_check_pass <= 1'b0;

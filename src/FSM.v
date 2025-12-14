@@ -8,8 +8,9 @@ module CircuitFSM(
 
     input wire operand_check_done,
     input wire operand_check_pass,
+    input wire [3:0] operand_cd_cfg,     // 运算数错误倒计时配置拨码 
 
-    output reg [3:0] operand_cd_cfg, // 运算数倒计时配置
+    
     output reg error_led,                // 错误LED
     output reg [7:0] seg_data0,           // 数码管段�?? (位序: [a b c d e f g dp])
     output reg [7:0] seg_data1,          
@@ -215,6 +216,7 @@ always @(*) begin
                 CALC:          seg_data0 = CHAR_NULL;
                 FINISH:        seg_data0 = CHAR_NULL;
                 ERROR_STATE:   seg_data0 = CHAR_E;
+                OPERAND_ERROR: seg_data0 = CHAR_E;
                 default:       seg_data0 = CHAR_NULL;
             endcase
         end
