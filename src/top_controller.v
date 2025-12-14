@@ -322,7 +322,7 @@ module top_controller #(
 
     // --- Added for Selection Flow & Timer ---
     reg [3:0] dim_input_step;
-    reg [3:0] match_list_step;
+    reg [4:0] match_list_step; // [修复] 增加位宽至 5 位，防止步骤 16+ 溢出回 0
     reg [1:0] check_id_iter;
     reg [2:0] print_r, print_c;
     reg [1:0] selected_matrix_id1, selected_matrix_id2;
@@ -1161,12 +1161,25 @@ module top_controller #(
                                             manager_wr_w <= matrix2_w;
                                             manager_wr_row <= mm_row;
                                             manager_wr_col <= mm_col;
+                                            calc_step <= 27; // [修改] 跳转到打印
+                                        end
+                                        27: begin // [新增] 打印结果
+                                            manager_wr_en <= 0;
+                                            tx_fifo_wr_en <= 1;
+                                            if (mm_acc[7:0] < 10) tx_fifo_wr_data <= mm_acc[7:0] + 8'h30;
+                                            else tx_fifo_wr_data <= 8'h41 + (mm_acc[7:0] - 10);
+                                            calc_step <= 28;
+                                        end
+                                        28: begin // [新增] 打印空格
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= 8'h20;
                                             calc_step <= 26;
                                         end
                                         26: begin 
-                                            manager_wr_en <= 0;
+                                            tx_fifo_wr_en <= 0;
                                             mm_acc <= 0; mm_k <= 0;
                                             if (mm_col == matrix2_w - 1) begin
+                                                tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; // [新增] 换行
                                                 mm_col <= 0;
                                                 if (mm_row == matrix1_h - 1) begin
                                                     manager_wr_matrix_done <= 1;
@@ -1239,11 +1252,23 @@ module top_controller #(
                                             manager_wr_w <= scalar_matrix_w;
                                             manager_wr_row <= scalar_row;
                                             manager_wr_col <= scalar_col;
+                                            calc_step <= 16; // [修改] 跳转到打印
+                                        end
+                                        16: begin // [新增] 打印
+                                            manager_wr_en <= 0;
+                                            tx_fifo_wr_en <= 1;
+                                            if (manager_wr_data < 10) tx_fifo_wr_data <= manager_wr_data + 8'h30;
+                                            else tx_fifo_wr_data <= 8'h41 + (manager_wr_data - 10);
+                                            calc_step <= 17;
+                                        end
+                                        17: begin // [新增] 空格
+                                            tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20;
                                             calc_step <= 15;
                                         end
                                         15: begin // 循环控制
-                                            manager_wr_en <= 0;
+                                            tx_fifo_wr_en <= 0;
                                             if (scalar_col == scalar_matrix_w - 1) begin
+                                                tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; // [新增] 换行
                                                 scalar_col <= 0;
                                                 if (scalar_row == scalar_matrix_h - 1) begin
                                                     // 完成
@@ -1267,38 +1292,51 @@ module top_controller #(
                                     case(calc_step)
                                         0: begin // Use selected ID
                                             trans_matrix_id <= selected_matrix_id1;
-                                            trans_matrix_h <= matrix1_h;
-                                            trans_matrix_w <= matrix1_w;
-                                            trans_row <= 0; trans_col <= 0;
+                                            trans_matrix_h <= matrix1_h; // Source H
+                                            trans_matrix_w <= matrix1_w; // Source W
+                                            trans_row <= 0; // Result Row (0 to W-1)
+                                            trans_col <= 0; // Result Col (0 to H-1)
                                             calc_step <= 9;
                                         end
-                                        9: begin // 读源矩阵 (r, c)
+                                        9: begin // 读源矩阵 (c, r) -> (trans_col, trans_row)
                                             manager_rd_en <= 1;
                                             manager_rd_id <= trans_matrix_id;
                                             manager_rd_h <= trans_matrix_h;
                                             manager_rd_w <= trans_matrix_w;
-                                            manager_rd_row <= trans_row;
-                                            manager_rd_col <= trans_col;
+                                            manager_rd_row <= trans_col; // Source Row = Result Col
+                                            manager_rd_col <= trans_row; // Source Col = Result Row
                                             calc_step <= 10;
                                         end
                                         10: begin // 等待数据
                                             manager_rd_en <= 0;
                                             calc_step <= 11;
                                         end
-                                        11: begin // 写入转置位置 (c, r)
+                                        11: begin // 写入转置位置 (r, c) -> (trans_row, trans_col)
                                             manager_wr_en <= 1;
                                             manager_wr_data <= manager_rd_data;
                                             manager_wr_h <= trans_matrix_w; // 结果高度 = 源宽度
                                             manager_wr_w <= trans_matrix_h; // 结果宽度 = 源高度
-                                            manager_wr_row <= trans_col;    // 结果行 = 源列
-                                            manager_wr_col <= trans_row;    // 结果列 = 源行
+                                            manager_wr_row <= trans_row;    
+                                            manager_wr_col <= trans_col;    
+                                            calc_step <= 13; // [修改] 跳转到打印
+                                        end
+                                        13: begin // [新增] 打印
+                                            manager_wr_en <= 0;
+                                            tx_fifo_wr_en <= 1;
+                                            if (manager_wr_data < 10) tx_fifo_wr_data <= manager_wr_data + 8'h30;
+                                            else tx_fifo_wr_data <= 8'h41 + (manager_wr_data - 10);
+                                            calc_step <= 14;
+                                        end
+                                        14: begin // [新增] 空格
+                                            tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20;
                                             calc_step <= 12;
                                         end
-                                        12: begin // 循环控制 (遍历源矩阵的维度)
-                                            manager_wr_en <= 0;
-                                            if (trans_col == trans_matrix_w - 1) begin
+                                        12: begin // 循环控制 (遍历结果矩阵的维度)
+                                            tx_fifo_wr_en <= 0;
+                                            if (trans_col == trans_matrix_h - 1) begin // Inner loop: Result Col (0 to Source H - 1)
+                                                tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; // [新增] 换行
                                                 trans_col <= 0;
-                                                if (trans_row == trans_matrix_h - 1) begin
+                                                if (trans_row == trans_matrix_w - 1) begin // Outer loop: Result Row (0 to Source W - 1)
                                                     // 完成
                                                     manager_wr_matrix_done <= 1;
                                                     manager_wr_done_h <= trans_matrix_w; // 结果尺寸

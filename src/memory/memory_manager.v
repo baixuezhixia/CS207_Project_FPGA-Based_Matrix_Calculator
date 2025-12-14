@@ -98,16 +98,8 @@ module matrix_memory_manager #(
     reg [3:0] slot_written_flag [0:4][0:4];
 
     integer ii, jj;
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            for (ii = 0; ii < 5; ii = ii + 1) begin
-                for (jj = 0; jj < 5; jj = jj + 1) begin
-                    fifo_ptr[ii][jj] <= 2'd0;
-                    valid_matrix[ii][jj] <= 4'd0;
-                    slot_written_flag[ii][jj] <= 4'd0;
-                end
-            end
-        end else if (clear_all_data) begin
+    always @(posedge clk) begin // [修改] 移除了 or negedge rst_n，使数据在复位后保持
+        if (clear_all_data) begin
             for (ii = 0; ii < 5; ii = ii + 1) begin
                 for (jj = 0; jj < 5; jj = jj + 1) begin
                     fifo_ptr[ii][jj] <= 2'd0;
