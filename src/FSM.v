@@ -24,11 +24,10 @@ parameter   IDLE        = 4'd0,
             MATRIX_GEN  = 4'd3,
             MATRIX_SHOW = 4'd4,
             OP_SELECT   = 4'd5,
-            OPERAND_SELECT = 4'd6,
+            OPERAND_ERROR=4'd6,
             CALC        = 4'd7,
             ERROR_STATE = 4'd8,
-            FINISH      = 4'd9,
-            OPERAND_ERROR=4'd10;
+            FINISH      = 4'd9;
 
                   
 parameter FUNC_INPUT = 2'b00,
@@ -208,7 +207,6 @@ always @(*) begin
                         end
                     end
                 end
-                OPERAND_SELECT: seg_data0 = CHAR_NULL;
                 CALC:          seg_data0 = CHAR_NULL;
                 FINISH:        seg_data0 = CHAR_NULL;
                 ERROR_STATE:   seg_data0 = CHAR_E;
@@ -470,19 +468,10 @@ always @(*) begin
                 if(operand_check_pass)begin
                     next_state =CALC;
                 end else begin
-                    next_state =OP_SELECT;
-                end
-            end
-        end
-        OPERAND_SELECT: begin
-            if(operand_check_done)begin
-                if(operand_check_pass)begin
-                    next_state =CALC;
-                end else begin
-                    //运算数不合法，进入运算数错误倒计时状态
                     next_state =OPERAND_ERROR;
                 end
             end
+            //否则保持在OP_SELECT状态，等待top_controller模块的检测结果
         end
         CALC: begin
            

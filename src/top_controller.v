@@ -61,10 +61,11 @@ module top_controller #(
                 MATRIX_GEN  = 4'd3, // 矩阵生成模式
                 MATRIX_SHOW = 4'd4, // 矩阵显示模式
                 OP_SELECT   = 4'd5, // 运算选择
-                OPERAND_SELECT = 4'd6, // 操作数�?�择
+                OPERAND_ERROR =4'd6, //运算数错误倒计时状态
                 CALC        = 4'd7, // 计算
                 ERROR_STATE = 4'd8, // 错误状态
                 FINISH      = 4'd9; // 完成状态
+                
     // 计算状态
     parameter   OP_TRANSPOSE = 3'd0,
             OP_ADD       = 3'd1,
@@ -278,6 +279,12 @@ module top_controller #(
     reg[3:0] conv_step_inner;
     reg[3:0] trans_step;
 
+    //========================
+    //“输入非法时重新输入”功能
+    //========================
+    reg [3:0] compute_state;
+
+
     // ========================================================================
     // 9. 主�?�辑 (Main Always Block)
     // ========================================================================
@@ -317,8 +324,14 @@ module top_controller #(
             operand_check_done <= 0;
             operand_check_pass <= 0;
 
+            //加入compute_state变量，用于检测非法输入时的状态保持
+            compute_state =fsm_state; 
+            if(fsm_state ==OP_SELECT || fsm_state ==OPERAND_ERROR)begin
+                compute_state =OP_SELECT;
+            end
+
             // 根据主状态机 (fsm_state) 进行分支
-            case (fsm_state)
+            case (compute_state)
                 // 如果在菜单或空闲，重置子状�?�机步骤
                 IDLE, MENU: begin
                     input_step <= 0;
@@ -581,8 +594,17 @@ module top_controller #(
                                 add_matrix_w <= fifo_out_data[2:0];
                                 add_row_count <= 0;
                                 add_col_count <= 0;
-                                // yyy : 初始化为0所以最后检查到为width-1的时候处理下一行
-                                calc_step <= 6; // Move to computation phase
+                                //-------------合法性检查-------------
+                                if(add_matrix_h==3'd0 || add_matrix_h>3'd5 || 
+                                fifo_out_data[2:0]==3'd0 || fifo_out_data[2:0]>3'd5)begin
+                                    operand_check_done <= 1'b1;
+                                    operand_check_pass <= 1'b0; 
+                                    calc_step <= 0; 
+                                end else begin
+                                    operand_check_done <= 1'b1;
+                                    operand_check_pass <= 1'b1; 
+                                    calc_step <= 6;
+                                end
                             end
                             
                             // Step 6+: Perform addition using memory manager
