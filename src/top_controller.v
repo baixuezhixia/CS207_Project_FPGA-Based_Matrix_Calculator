@@ -28,8 +28,12 @@ module top_controller #(
     output wire tx           // UART 发�?�引�??
 );  
 
+    //错误检测相关变量声明
     reg force_error_reg;
     reg illegal_input_seen;
+    reg operand_check_pass;
+    reg operand_check_done;
+
 
 
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
@@ -82,6 +86,8 @@ module top_controller #(
         .func_sw(func_sw),      // 连接拨码�??�??
         .confirm_btn(confirm_btn), // 连接确认按钮
         .op_sw(op_sw),     // 连接运算拨码
+        .oprand_check_done(operand_check_done),
+        .oprand_check_pass(operand_check_pass),
         .error_led(error_led),  // 输出错误 LED
         .seg_data0(seg_data0),    // 输出数码管段�??
         .seg_data1(seg_data1),
@@ -286,6 +292,8 @@ module top_controller #(
 
             force_error_reg <= 0;
             illegal_input_seen <= 0;
+            operand_check_pass <= 0;
+            operand_check_done <= 0;
             
             input_step <= 0;
             show_step <= 0;
@@ -306,6 +314,8 @@ module top_controller #(
             manager_rd_en <= 0;
             manager_wr_matrix_done <= 0;
             force_error_reg <= 0;
+            operand_check_done <= 0;
+            operand_check_pass <= 0;
 
             // 根据主状态机 (fsm_state) 进行分支
             case (fsm_state)
@@ -731,12 +741,25 @@ module top_controller #(
                                 end
                                 17: begin
                                     mm_id2_width <= fifo_out_data[2:0];
+                                    if (mm_id1_height == 3'd0 || mm_id1_height > 3'd5 ||
+                                        mm_id1_width == 3'd0 || mm_id1_width > 3'd5 ||
+                                        mm_id2_height == 3'd0 || mm_id2_height > 3'd5 ||
+                                        mm_id2_width == 3'd0 || mm_id2_width > 3'd5 ||
+                                        fifo_out_data[2:0] ==3'd0 || fifo_out_data[2:0] > 3'd5 ||
+                                        mm_id1_width != mm_id2_height) begin
+                                            operand_check_done <= 1'b1;
+                                            operand_check_pass <= 1'b0;
+                                            calc_step <= 0; // 回到初始，等待下一次输入
+                                    end else begin
+                                            operand_check_done <= 1'b1;
+                                            operand_check_pass <= 1'b1;                                    
                                     // 初始化循环变量
-                                    mm_row <= 0;
-                                    mm_col <= 0;
-                                    mm_k <= 0;
-                                    mm_acc <= 0;
-                                    calc_step <= 20;
+                                            mm_row <= 0;
+                                            mm_col <= 0;
+                                            mm_k <= 0;
+                                            mm_acc <= 0;
+                                            calc_step <= 20;
+                                    end
                                 end
 
                                 // 20+: 三重循环实现矩阵乘法

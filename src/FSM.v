@@ -6,6 +6,9 @@ module CircuitFSM(
     input wire confirm_btn,              // 确认按键 (Active High)
     input wire [2:0] op_sw,         // 运算类型选择拨码
 
+    input wire oprand_check_done,
+    input wire oprand_check_pass,
+
     output reg error_led,                // 错误LED
     output reg [7:0] seg_data0,           // 数码管段�?? (位序: [a b c d e f g dp])
     output reg [7:0] seg_data1,          
@@ -397,18 +400,12 @@ always @(*) begin
             if (btn_press) next_state = MENU;
         end
         OP_SELECT: begin
-            // 第一阶段按下确认键，仅切换阶段，不跳转状�??
-            if (btn_press && op_select_stage == 1'b0) begin
-                next_state = OP_SELECT;
-            end 
-            // 第二阶段按下确认键，且缓冲器值有效：进入OPRAND_SELECT
-            else if (btn_press && op_select_stage == 1'b1) begin
-                if(op_type_buffer <= 3'b100)begin
-                //合法运算类型
-                next_state = OPRAND_SELECT;
+            //由top_controller模块的操作数检测结果决定下一个状态
+            if(oprand_check_done) begin
+                if(oprand_check_pass)begin
+                    next_state =CALC;
                 end else begin
-                    //非法运算类型，进入错误状态
-                    next_state = ERROR_STATE;
+                    next_state =OP_SELECT;
                 end
             end
         end
