@@ -462,10 +462,22 @@ module top_controller #(
             config_countdown_time <= 4'd10; // Default 10s
             timer_en <= 0;
             timer_load <= 0;
+
+            illegal_input_seen <= 1'b0;
         end else begin
-            // --- 默认逻辑：脉冲信号自动归�?? ---
-            // 这些信号只需要维持一个周期高电平，所以默认设�?? 0
-            // 如果状�?�机里置 1 了，会在当前周期有效，下个周期自动变�?? 0
+
+            if (rx_done) begin
+                if (!is_digit) begin
+                    // 收到一个非法字符，非0~9
+                    illegal_input_seen <= 1'b1;
+                end else begin
+                    // 收到一个合法数字，可以认为“错误被纠正”
+                    illegal_input_seen <= 1'b0;
+                end
+            end
+                // --- 默认逻辑：脉冲信号自动归�?? ---
+                // 这些信号只需要维持一个周期高电平，所以默认设�?? 0
+                // 如果状�?�机里置 1 了，会在当前周期有效，下个周期自动变�?? 0
             read_fifo <= 0;
             tx_fifo_wr_en <= 0;
             manager_wr_en <= 0;
@@ -1781,22 +1793,6 @@ module top_controller #(
         end
     end
 
-    // 记录最近一次是否出现过非法输入（非'0'~'9'）
-always @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-        illegal_input_seen <= 1'b0;
-    end else begin
-        if (rx_done) begin
-            if (!is_digit) begin
-                // 收到一个非法字符，非0~9
-                illegal_input_seen <= 1'b1;
-            end else begin
-                // 收到一个合法数字，可以认为“错误被纠正”
-                illegal_input_seen <= 1'b0;
-            end
-        end
-    end
-end
 
 always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
