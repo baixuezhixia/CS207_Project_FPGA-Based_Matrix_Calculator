@@ -117,7 +117,9 @@ module top_controller #(
         .seg_cs(seg_cs),        // 输出数码管片�??
         .state_out(fsm_state),  // 输出当前状�?�供 top_controller 使用
         .operation_type_out(operation_type), // 输出运算类型
-        .reset_select_inputs(reset_select_inputs)
+        .reset_select_inputs(reset_select_inputs),
+        .conv_cycle_value(conv_total_cycle_latch)
+
     );
 
     // ========================================================================
@@ -215,6 +217,9 @@ module top_controller #(
     wire [7:0]  lfsr_data_out;
     wire [30:0] lfsr_state_out;
     reg  [3:0]  rand_digit;
+    
+    reg [31:0] conv_total_cycle_cnt;   // 运行中计数
+    reg [31:0] conv_total_cycle_latch; // 最终锁存，用于数码管
 
     // 2. 实例化 lfsr
     lfsr #(
@@ -1774,4 +1779,33 @@ always @(posedge clk or negedge rst_n) begin
         end
     end
 end
+
+always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+        conv_total_cycle_cnt   <= 0;
+        conv_total_cycle_latch <= 0;
+    end else begin
+        /* ---------- 1. 进入 OP_CONV，开始计数 ---------- */
+        if (op_ui_state == OP_CONV) begin
+            conv_total_cycle_cnt <= conv_total_cycle_cnt + 1;
+        end
+
+        /* ---------- 2. 第一次真正开始计算，清零 ---------- */
+        if (op_ui_state == OP_CONV &&
+            calc_step == 40 &&
+            conv_out_row == 0 && conv_out_col == 0 &&
+            conv_kr == 0 && conv_kc == 0) begin
+            conv_total_cycle_cnt <= 0;
+        end
+
+        /* ---------- 3. 整个输出矩阵完成，锁存 ---------- */
+        if (op_ui_state == OP_CONV &&
+            calc_step == 75 &&
+            conv_out_row == CONV_OUT_H - 1 &&
+            conv_out_col == CONV_OUT_W - 1) begin
+            conv_total_cycle_latch <= conv_total_cycle_cnt;
+        end
+    end
+end
+
 endmodule
