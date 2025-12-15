@@ -473,7 +473,7 @@ always @(*) begin
             //由top_controller模块的操作数检测结果决定下一个状态
             if(operand_check_done) begin
                 if(operand_check_pass)begin
-                    next_state =CALC;
+                    next_state =OP_SELECT;
                 end else begin
                     next_state =OPERAND_ERROR;
                 end
