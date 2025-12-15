@@ -11,6 +11,8 @@ module CircuitFSM(
     input wire [3:0] operand_cd_cfg,     // 运算数错误倒计时配置拨码 
     input wire operand_error_trigger,    // 运算数错误触发信号
 
+    input wire conv_finished,
+
     input wire [31:0] conv_cycle_value,   // 卷积总周期数（来自 top_controller）
 
 
@@ -88,7 +90,7 @@ reg btn_press;       // 单周期脉冲信�?? (指示按键稳定按下)
 reg btn_released;    // 按键释放标志 
 
 // 数码管扫描相�?
-reg [2:0]  current_digit;  // 当前扫描到第几位�?0,1,2�?
+reg [4:0]  current_digit;  // 当前扫描到第几位�?0,1,2�?
 reg [15:0] scan_div;       // 小分频计数器，用来生成扫描节�?
 
 // 倒计时相�?
@@ -138,10 +140,15 @@ always @(posedge clk or posedge rst) begin
 end
 
 // yyy ： 卷积计时逻辑
-
+wire [3:0] conv_cycle_thousands;
+wire [3:0] conv_cycle_hundreds;
 wire [3:0] conv_cycle_tens;
 wire [3:0] conv_cycle_ones;
 
+assign conv_cycle_thousands = (conv_cycle_value >= 1000) ?
+                              ((conv_cycle_value / 1000) % 10) : 4'd0;
+assign conv_cycle_hundreds = (conv_cycle_value >= 100) ?
+                             ((conv_cycle_value / 100) % 10) : 4'd0;
 assign conv_cycle_tens = (conv_cycle_value >= 10) ?
                           ((conv_cycle_value / 10) % 10) : 4'd0;
 assign conv_cycle_ones = conv_cycle_value % 10;
@@ -187,14 +194,14 @@ end
 always @(posedge clk or posedge rst) begin
     if (rst == 1'b1) begin
         scan_div      <= 16'd0;
-        current_digit <= 3'd0;
+        current_digit <= 5'd0;
     end else begin
         if (scan_div == 16'd49999) begin   // 这个数可以以后再微调
             scan_div <= 16'd0;
 
-            // 轮询 0,1,2 三个�?
-            if (current_digit == 3'd2)
-                current_digit <= 3'd0;
+            
+            if (current_digit == 5'd4)
+                current_digit <= 5'd0;
             else
                 current_digit <= current_digit + 1'b1;
         end else begin
@@ -211,7 +218,7 @@ always @(*) begin
     seg_data1 = CHAR_NULL;
 
     case (current_digit)
-        3'd0: begin
+        5'd0: begin
             // digit 0：保留原来�?�状�? / 运算符�?�的显示
             seg_cs[0] = 1'b1;
 
@@ -248,7 +255,7 @@ always @(*) begin
             endcase
         end
 
-        3'd1: begin
+        5'd1: begin
             seg_cs[6]   = 1'b1;
             if(state == MATRIX_INPUT) begin
                 // 根据cd_tens选择对应数字段码
@@ -266,7 +273,7 @@ always @(*) begin
                     default: seg_data1 = CHAR_NULL; 
                 endcase
             end 
-            else if (state == FINISH && op_type_buffer == OP_CONV) begin
+            else if (conv_finished && op_type_buffer == OP_CONV) begin
             case (conv_cycle_tens)
                 4'd0: seg_data1 = NUM_0;
                 4'd1: seg_data1 = NUM_1;
@@ -301,7 +308,7 @@ always @(*) begin
             end
         end
 
-        3'd2: begin
+        5'd2: begin
             seg_cs[7]   = 1'b1;
 
             if(state == MATRIX_INPUT) begin
@@ -320,7 +327,7 @@ always @(*) begin
                     default: seg_data1 = CHAR_NULL; 
                 endcase
             end 
-            else     if (state == FINISH && op_type_buffer == OP_CONV) begin
+            else     if (conv_finished && op_type_buffer == OP_CONV) begin
                 case (conv_cycle_ones)
                     4'd0: seg_data1 = NUM_0;
                     4'd1: seg_data1 = NUM_1;
@@ -352,6 +359,48 @@ always @(*) begin
             end else begin
                 // 非MATRIX_INPUT状�?�下，不显示倒计�?
                 seg_data1 = CHAR_NULL;         
+            end
+        end
+
+        5'd3: begin
+            seg_cs[4]   = 1'b1;
+            if (conv_finished && op_type_buffer == OP_CONV) begin
+                case (conv_cycle_thousands)
+                    4'd0: seg_data1 = NUM_0;
+                    4'd1: seg_data1 = NUM_1;
+                    4'd2: seg_data1 = NUM_2;
+                    4'd3: seg_data1 = NUM_3;
+                    4'd4: seg_data1 = NUM_4;
+                    4'd5: seg_data1 = NUM_5;
+                    4'd6: seg_data1 = NUM_6;
+                    4'd7: seg_data1 = NUM_7;
+                    4'd8: seg_data1 = NUM_8;
+                    4'd9: seg_data1 = NUM_9;
+                    default: seg_data1 = CHAR_NULL;
+                endcase
+            end else begin
+                seg_data1 = CHAR_NULL;
+            end
+        end
+
+        5'd4: begin
+            seg_cs[5]   = 1'b1;
+            if (conv_finished && op_type_buffer == OP_CONV) begin
+                case (conv_cycle_hundreds)
+                    4'd0: seg_data1 = NUM_0;
+                    4'd1: seg_data1 = NUM_1;
+                    4'd2: seg_data1 = NUM_2;
+                    4'd3: seg_data1 = NUM_3;
+                    4'd4: seg_data1 = NUM_4;
+                    4'd5: seg_data1 = NUM_5;
+                    4'd6: seg_data1 = NUM_6;
+                    4'd7: seg_data1 = NUM_7;
+                    4'd8: seg_data1 = NUM_8;
+                    4'd9: seg_data1 = NUM_9;
+                    default: seg_data1 = CHAR_NULL;
+                endcase
+            end else begin
+                seg_data1 = CHAR_NULL;
             end
         end
 

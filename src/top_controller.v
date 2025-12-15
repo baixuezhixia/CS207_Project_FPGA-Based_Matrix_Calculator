@@ -118,7 +118,8 @@ module top_controller #(
         .state_out(fsm_state),  // 输出当前状�?�供 top_controller 使用
         .operation_type_out(operation_type), // 输出运算类型
         .reset_select_inputs(reset_select_inputs),
-        .conv_cycle_value(conv_total_cycle_latch)
+        .conv_cycle_value(conv_total_cycle_latch),
+        .conv_finished(conv_finished)
 
     );
 
@@ -399,6 +400,7 @@ module top_controller #(
     //“输入非法时重新输入”功能
     //========================
     reg [3:0] compute_state;
+    reg conv_finished;
 
 
     // ========================================================================
@@ -464,6 +466,7 @@ module top_controller #(
             timer_load <= 0;
 
             illegal_input_seen <= 1'b0;
+            conv_finished <= 1'b0;
         end else begin
 
             if (rx_done) begin
@@ -1769,6 +1772,7 @@ module top_controller #(
                                                 tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; // 换行
                                                 conv_out_col <= 0;
                                                 if (conv_out_row == CONV_OUT_H - 1) begin
+                                                    conv_finished <= 1'b1;
                                                     calc_step <= 0;
                                                     op_ui_state <= OP_SHOW_ALL_INFO;
                                                 end else begin
@@ -1794,30 +1798,41 @@ module top_controller #(
     end
 
 
+// always @(posedge clk or negedge rst_n) begin
+//     if (!rst_n) begin
+//         conv_total_cycle_cnt   <= 0;
+//         conv_total_cycle_latch <= 0;
+//     end else begin
+//         /* ---------- 1. 进入 OP_CONV，开始计数 ---------- */
+//         if (op_ui_state == OP_CONV) begin
+//             conv_total_cycle_cnt <= conv_total_cycle_cnt + 1;
+//         end
+
+//         /* ---------- 2. 第一次真正开始计算，清零 ---------- */
+//         if (op_ui_state == OP_CONV &&
+//             calc_step == 40 &&
+//             conv_out_row == 0 && conv_out_col == 0 &&
+//             conv_kr == 0 && conv_kc == 0) begin
+//             conv_total_cycle_cnt <= 0;
+//         end
+
+//         /* ---------- 3. 整个输出矩阵完成，锁存 ---------- */
+//         if (op_ui_state == OP_CONV &&
+//             calc_step == 75 &&
+//             conv_out_row == CONV_OUT_H - 1 &&
+//             conv_out_col == CONV_OUT_W - 1) begin
+//             conv_total_cycle_latch <= conv_total_cycle_cnt;
+//         end
+//     end
+// end
 always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
         conv_total_cycle_cnt   <= 0;
         conv_total_cycle_latch <= 0;
     end else begin
-        /* ---------- 1. 进入 OP_CONV，开始计数 ---------- */
-        if (op_ui_state == OP_CONV) begin
+        if(op_ui_state == OP_READY_TO_CALC && operation_type == OP_CONV) begin
+            // 开始卷积操作，清零计数器
             conv_total_cycle_cnt <= conv_total_cycle_cnt + 1;
-        end
-
-        /* ---------- 2. 第一次真正开始计算，清零 ---------- */
-        if (op_ui_state == OP_CONV &&
-            calc_step == 40 &&
-            conv_out_row == 0 && conv_out_col == 0 &&
-            conv_kr == 0 && conv_kc == 0) begin
-            conv_total_cycle_cnt <= 0;
-        end
-
-        /* ---------- 3. 整个输出矩阵完成，锁存 ---------- */
-        if (op_ui_state == OP_CONV &&
-            calc_step == 75 &&
-            conv_out_row == CONV_OUT_H - 1 &&
-            conv_out_col == CONV_OUT_W - 1) begin
-            conv_total_cycle_latch <= conv_total_cycle_cnt;
         end
     end
 end
