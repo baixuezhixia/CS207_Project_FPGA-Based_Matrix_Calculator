@@ -241,6 +241,16 @@ module top_controller #(
         end
     end
 
+    // ========================================================================
+    // 卷积使用的固定输入图像 ROM
+    // ========================================================================
+    input_image_rom conv_image_rom (
+        .clk(clk),
+        .x(conv_img_x),
+        .y(conv_img_y),
+        .data_out(conv_img_data)
+    );
+
 
     // ========================================================================
     // 7. 内存管理器接�?? (Memory Manager Interface)
@@ -279,7 +289,7 @@ module top_controller #(
     reg [3:0] input_step; // 输入阶段的步骤计数器
     reg [3:0] show_step;  // 显示阶段的步骤计数器
     reg [4:0] gen_step;   // 生成阶段的步骤计数器
-    reg [4:0] calc_step; // 得大一点
+    reg [7:0] calc_step; // 得大一点
 
     reg [2:0] gen_num;
     reg [2:0] gen_num_count;
@@ -302,6 +312,7 @@ module top_controller #(
     reg [2:0] add_col_count;     // 当前处理的列
     reg [7:0] add_operand_a;     // 第一个操作数
     reg [7:0] add_operand_b;     // 第二个操作数
+    reg [7:0] add_result;        // 加法结果缓存，避免直接依赖写口
 
     // =========================
     // 矩阵乘法相关变量声明
@@ -312,6 +323,8 @@ module top_controller #(
     reg [2:0] mm_row, mm_col, mm_k;     // 结果矩阵行、列、累加下标
     reg [15:0] mm_acc;                  // 累加器，宽度可根据需求调整
     reg [7:0] mm_a, mm_b;               // 暂存A、B元素
+    reg [15:0] mm_result;               // 矩阵乘法单元结果缓存
+    reg [9:0] mm_result_tmp;            // 打印用临时余数
 
     // =========================
     // 标量乘法相关变量声明
@@ -321,6 +334,8 @@ module top_controller #(
     reg [2:0] scalar_matrix_h;
     reg [2:0] scalar_matrix_w;
     reg [2:0] scalar_row, scalar_col;
+    reg [7:0] scalar_result;            // 标量乘法结果缓存
+    reg [7:0] scalar_result_tmp;        // 打印用临时余数
 
     // =========================
     // 转置相关变量声明
@@ -329,11 +344,24 @@ module top_controller #(
     reg [2:0] trans_matrix_h;
     reg [2:0] trans_matrix_w;
     reg [2:0] trans_row, trans_col;
+    reg [7:0] trans_value;              // 转置读出的数
+    reg [7:0] trans_value_tmp;          // 打印用临时余数
 
     // 卷积
     reg[3:0] conv_step_outer;
     reg[3:0] conv_step_inner;
     reg[3:0] trans_step;
+    reg [3:0] conv_out_row, conv_out_col; // 输出位置 (0~7, 0~9)
+    reg [1:0] conv_kr, conv_kc;           // 卷积核行、列 (0~2)
+    reg [15:0] conv_acc;                  // 卷积累加器
+    reg [9:0]  conv_result_tmp;           // 打印用临时余数
+    reg [3:0]  conv_img_x, conv_img_y;    // ROM 地址
+    reg [3:0]  conv_img_data_d;           // ROM 数据打一拍，保证对齐
+    reg [7:0]  conv_kernel_d;             // 卷积核元素打一拍
+    wire [3:0] conv_img_data;             // ROM 输出
+
+    localparam CONV_OUT_H = 4'd8;         // 10-3+1 = 8 行
+    localparam CONV_OUT_W = 5'd10;        // 12-3+1 = 10 列
 
     // --- Added for Selection Flow & Timer ---
     reg [3:0] dim_input_step;
@@ -389,6 +417,24 @@ module top_controller #(
             calc_step <= 0;
             gen_num <= 0;
 
+            add_result <= 0;
+            mm_result <= 0;
+            mm_result_tmp <= 0;
+            scalar_result <= 0;
+            scalar_result_tmp <= 0;
+            trans_value <= 0;
+            trans_value_tmp <= 0;
+            conv_out_row <= 0;
+            conv_out_col <= 0;
+            conv_kr <= 0;
+            conv_kc <= 0;
+            conv_acc <= 0;
+            conv_result_tmp <= 0;
+            conv_img_x <= 0;
+            conv_img_y <= 0;
+            conv_img_data_d <= 0;
+            conv_kernel_d <= 0;
+
             op_ui_state <= 0;
             
             rx_matrix_h <= 0; rx_matrix_w <= 0;
@@ -439,10 +485,29 @@ module top_controller #(
                 calc_step <=0;
                 add_row_count <=0;
                 add_col_count <=0;
+                add_result <=0;
                 mm_row <=0;
                 mm_col <=0;
                 mm_k <=0;
                 mm_acc <=0;
+                mm_result <=0;
+                mm_result_tmp <=0;
+                scalar_row <=0;
+                scalar_col <=0;
+                scalar_result <=0;
+                scalar_result_tmp <=0;
+                trans_row <=0;
+                trans_col <=0;
+                trans_value <=0;
+                trans_value_tmp <=0;
+                conv_out_row <=0;
+                conv_out_col <=0;
+                conv_kr <=0;
+                conv_kc <=0;
+                conv_acc <=0;
+                conv_result_tmp <=0;
+                conv_kernel_d <=0;
+                conv_img_data_d <=0;
             end
 
 
@@ -1139,6 +1204,7 @@ module top_controller #(
                                    matrix1_w!=matrix2_h)begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b0;
+                                       mm_row<=0; mm_col<=0; mm_k<=0; mm_acc<=0;
                                     operand_error_trigger<=1'b1;
                                     op_ui_state<=OP_SHOW_ALL_INFO;
                                     info_step<=0;
@@ -1152,6 +1218,8 @@ module top_controller #(
                                    end else begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b1;
+                                     add_row_count<=0;
+                                     add_col_count<=0;
                                     calc_step<=0;
                                     op_ui_state<=OP_READY_TO_CALC;
                                    end
@@ -1176,13 +1244,44 @@ module top_controller #(
                                    end else begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b1;
+                                     add_row_count<=0;
+                                     add_col_count<=0;
                                     calc_step<=0;
                                     op_ui_state<=OP_READY_TO_CALC;
                                    end
                             end
+                            else if(operation_type==OP_CONV)begin
+                                // 卷积仅接受单个 3x3 卷积核
+                                if(matrix1_h!=3 || matrix1_w!=3)begin
+                                    operand_check_done<=1'b1;
+                                    operand_check_pass<=1'b0;
+                                    operand_error_trigger<=1'b1;
+                                    op_ui_state<=OP_SHOW_ALL_INFO;
+                                    info_step<=0;
+                                    dim_input_step<=0;
+                                    match_list_step<=0;
+                                    confirm_step<=0;
+                                    matrix1_h<=0;matrix1_w<=0;
+                                    selected_matrix_id1<=0;
+                                end else begin
+                                    operand_check_done<=1'b1;
+                                    operand_check_pass<=1'b1;
+                                    conv_out_row<=0;
+                                    conv_out_col<=0;
+                                    conv_kr<=0;
+                                    conv_kc<=0;
+                                    conv_acc<=0;
+                                    calc_step<=0;
+                                    op_ui_state<=OP_READY_TO_CALC;
+                                end
+                            end
                             else begin
                                 operand_check_done <= 1'b1;
                                 operand_check_pass <= 1'b1;
+                                scalar_row <= 0; scalar_col <= 0;
+                                trans_row <= 0; trans_col <= 0;
+                                mm_row <= 0; mm_col <= 0; mm_k <= 0; mm_acc <= 0;
+                                add_row_count <= 0; add_col_count <= 0;
                                 calc_step <= 0;
                                 op_ui_state <= OP_READY_TO_CALC;
                             end
@@ -1216,22 +1315,23 @@ module top_controller #(
                                         3: begin manager_rd_en <= 0; calc_step <= 4; end
                                         4: begin 
                                             add_operand_b <= manager_rd_data;
-                                            manager_wr_en <= 1;
-                                            manager_wr_data <= add_operand_a + add_operand_b;
-                                            manager_wr_h <= matrix1_h;
-                                            manager_wr_w <= matrix1_w;
-                                            manager_wr_row <= add_row_count;
-                                            manager_wr_col <= add_col_count;
-                                            calc_step <= 10; // [修改] 跳转到打印步骤
+                                            add_result <= add_operand_a + manager_rd_data;
+                                            calc_step <= 10; // 跳转到打印步骤
                                         end
                                         10: begin // [新增] 打印结果
-                                            manager_wr_en <= 0;
                                             tx_fifo_wr_en <= 1;
-                                            // 简单打印：如果小于10直接打数字，否则打字母(Hex)
-                                            if ((add_operand_a + add_operand_b) < 10)
-                                                tx_fifo_wr_data <= (add_operand_a + add_operand_b) + 8'h30;
-                                            else
-                                                tx_fifo_wr_data <= 8'h41 + ((add_operand_a + add_operand_b) - 10);
+                                            // 大于10时分两位打印
+                                            if (add_result >= 10) begin
+                                                tx_fifo_wr_data <= (add_result / 10) + 8'h30;
+                                                calc_step <= 30;
+                                            end else begin
+                                                tx_fifo_wr_data <= add_result + 8'h30;
+                                                calc_step <= 11;
+                                            end
+                                        end
+                                        30: begin // [新增] 打印第二位
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= (add_result % 10) + 8'h30;
                                             calc_step <= 11;
                                         end
                                         11: begin // [新增] 打印空格
@@ -1240,7 +1340,6 @@ module top_controller #(
                                             calc_step <= 5;
                                         end
                                         5: begin 
-                                            manager_wr_en <= 0;
                                             tx_fifo_wr_en <= 0;
                                             if (add_col_count == matrix1_w - 1) begin
                                                 // [新增] 换行打印
@@ -1248,9 +1347,6 @@ module top_controller #(
                                                 
                                                 add_col_count <= 0;
                                                 if (add_row_count == matrix1_h - 1) begin
-                                                    manager_wr_matrix_done <= 1;
-                                                    manager_wr_done_h <= matrix1_h;
-                                                    manager_wr_done_w <= matrix1_w;
                                                     calc_step <= 0;
                                                     op_ui_state <= OP_SHOW_ALL_INFO; // Done
                                                 end else begin
@@ -1292,26 +1388,42 @@ module top_controller #(
                                             calc_step <= 23;
                                         end
                                         23: begin manager_rd_en <= 0; calc_step <= 24; end
-                                        24: begin 
+                                        24: begin // 使用当前乘积直接决定是否打印，避免漏乘最后一项
                                             mm_b <= manager_rd_data;
-                                            mm_acc <= mm_acc + mm_a * manager_rd_data;
-                                            if (mm_k == matrix1_w - 1) calc_step <= 25;
-                                            else begin mm_k <= mm_k + 1; calc_step <= 20; end
+                                            if (mm_k == matrix1_w - 1) begin
+                                                mm_result <= mm_acc + mm_a * manager_rd_data; // 包含最后一乘
+                                                calc_step <= 27; // 跳转到打印
+                                                mm_acc <= 0; // 提前清零，为下一元素准备
+                                            end else begin
+                                                mm_acc <= mm_acc + mm_a * manager_rd_data;
+                                                mm_k <= mm_k + 1;
+                                                calc_step <= 20;
+                                            end
                                         end
-                                        25: begin 
-                                            manager_wr_en <= 1;
-                                            manager_wr_data <= mm_acc[7:0];
-                                            manager_wr_h <= matrix1_h;
-                                            manager_wr_w <= matrix2_w;
-                                            manager_wr_row <= mm_row;
-                                            manager_wr_col <= mm_col;
-                                            calc_step <= 27; // [修改] 跳转到打印
-                                        end
-                                        27: begin // [新增] 打印结果
-                                            manager_wr_en <= 0;
+                                        27: begin // 打印结果（支持三位数）
                                             tx_fifo_wr_en <= 1;
-                                            if (mm_acc[7:0] < 10) tx_fifo_wr_data <= mm_acc[7:0] + 8'h30;
-                                            else tx_fifo_wr_data <= 8'h41 + (mm_acc[7:0] - 10);
+                                            if (mm_result >= 100) begin
+                                                tx_fifo_wr_data <= (mm_result / 100) + 8'h30;
+                                                mm_result_tmp <= mm_result % 100;
+                                                calc_step <= 36;
+                                            end else if (mm_result >= 10) begin
+                                                tx_fifo_wr_data <= (mm_result / 10) + 8'h30;
+                                                mm_result_tmp <= mm_result % 10;
+                                                calc_step <= 37;
+                                            end else begin
+                                                tx_fifo_wr_data <= mm_result[7:0] + 8'h30;
+                                                calc_step <= 28;
+                                            end
+                                        end
+                                        36: begin // 第二位（百位后的十位）
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= (mm_result_tmp / 10) + 8'h30;
+                                            mm_result_tmp <= mm_result_tmp % 10;
+                                            calc_step <= 37;
+                                        end
+                                        37: begin // 最后一位
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= mm_result_tmp + 8'h30;
                                             calc_step <= 28;
                                         end
                                         28: begin // [新增] 打印空格
@@ -1321,14 +1433,11 @@ module top_controller #(
                                         end
                                         26: begin 
                                             tx_fifo_wr_en <= 0;
-                                            mm_acc <= 0; mm_k <= 0;
+                                            mm_k <= 0;
                                             if (mm_col == matrix2_w - 1) begin
                                                 tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; // [新增] 换行
                                                 mm_col <= 0;
                                                 if (mm_row == matrix1_h - 1) begin
-                                                    manager_wr_matrix_done <= 1;
-                                                    manager_wr_done_h <= matrix1_h;
-                                                    manager_wr_done_w <= matrix2_w;
                                                     calc_step <= 0;
                                                     op_ui_state <= OP_SHOW_ALL_INFO;
                                                 end else begin
@@ -1390,19 +1499,23 @@ module top_controller #(
                                             calc_step <= 14;
                                         end
                                         14: begin // 计算并写入结果
-                                            manager_wr_en <= 1;
-                                            manager_wr_data <= manager_rd_data * scalar_val; // 截断取低8位
-                                            manager_wr_h <= scalar_matrix_h;
-                                            manager_wr_w <= scalar_matrix_w;
-                                            manager_wr_row <= scalar_row;
-                                            manager_wr_col <= scalar_col;
-                                            calc_step <= 16; // [修改] 跳转到打印
+                                            scalar_result <= manager_rd_data * scalar_val; // 截断取低8位
+                                            calc_step <= 16; // 跳转到打印
                                         end
                                         16: begin // [新增] 打印
-                                            manager_wr_en <= 0;
                                             tx_fifo_wr_en <= 1;
-                                            if (manager_wr_data < 10) tx_fifo_wr_data <= manager_wr_data + 8'h30;
-                                            else tx_fifo_wr_data <= 8'h41 + (manager_wr_data - 10);
+                                            if (scalar_result >= 10) begin
+                                                tx_fifo_wr_data <= (scalar_result / 10) + 8'h30;
+                                                scalar_result_tmp <= scalar_result % 10;
+                                                calc_step <= 18;
+                                            end else begin
+                                                tx_fifo_wr_data <= scalar_result + 8'h30;
+                                                calc_step <= 17;
+                                            end
+                                        end
+                                        18: begin // 打印个位
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= scalar_result_tmp + 8'h30;
                                             calc_step <= 17;
                                         end
                                         17: begin // [新增] 空格
@@ -1416,9 +1529,6 @@ module top_controller #(
                                                 scalar_col <= 0;
                                                 if (scalar_row == scalar_matrix_h - 1) begin
                                                     // 完成
-                                                    manager_wr_matrix_done <= 1;
-                                                    manager_wr_done_h <= scalar_matrix_h;
-                                                    manager_wr_done_w <= scalar_matrix_w;
                                                     calc_step <= 0;
                                                     op_ui_state <= OP_SHOW_ALL_INFO;
                                                 end else begin
@@ -1455,36 +1565,37 @@ module top_controller #(
                                             manager_rd_en <= 0;
                                             calc_step <= 11;
                                         end
-                                        11: begin // 写入转置位置 (r, c) -> (trans_row, trans_col)
-                                            manager_wr_en <= 1;
-                                            manager_wr_data <= manager_rd_data;
-                                            manager_wr_h <= trans_matrix_w; // 结果高度 = 源宽度
-                                            manager_wr_w <= trans_matrix_h; // 结果宽度 = 源高度
-                                            manager_wr_row <= trans_row;    
-                                            manager_wr_col <= trans_col;    
-                                            calc_step <= 13; // [修改] 跳转到打印
+                                        11: begin // 捕获数据
+                                            trans_value <= manager_rd_data;
+                                            calc_step <= 13;
                                         end
-                                        13: begin // [新增] 打印
-                                            manager_wr_en <= 0;
+                                        13: begin // 打印（支持两位）
                                             tx_fifo_wr_en <= 1;
-                                            if (manager_wr_data < 10) tx_fifo_wr_data <= manager_wr_data + 8'h30;
-                                            else tx_fifo_wr_data <= 8'h41 + (manager_wr_data - 10);
-                                            calc_step <= 14;
+                                            if (trans_value >= 10) begin
+                                                tx_fifo_wr_data <= (trans_value / 10) + 8'h30;
+                                                trans_value_tmp <= trans_value % 10;
+                                                calc_step <= 14;
+                                            end else begin
+                                                tx_fifo_wr_data <= trans_value + 8'h30;
+                                                calc_step <= 16;
+                                            end
                                         end
-                                        14: begin // [新增] 空格
+                                        14: begin // 打印个位
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= trans_value_tmp + 8'h30;
+                                            calc_step <= 16;
+                                        end
+                                        16: begin // 打印空格
                                             tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20;
                                             calc_step <= 12;
                                         end
                                         12: begin // 循环控制 (遍历结果矩阵的维度)
                                             tx_fifo_wr_en <= 0;
                                             if (trans_col == trans_matrix_h - 1) begin // Inner loop: Result Col (0 to Source H - 1)
-                                                tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; // [新增] 换行
+                                                tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; // 换行
                                                 trans_col <= 0;
                                                 if (trans_row == trans_matrix_w - 1) begin // Outer loop: Result Row (0 to Source W - 1)
                                                     // 完成
-                                                    manager_wr_matrix_done <= 1;
-                                                    manager_wr_done_h <= trans_matrix_w; // 结果尺寸
-                                                    manager_wr_done_w <= trans_matrix_h;
                                                     calc_step <= 0;
                                                     op_ui_state <= OP_SHOW_ALL_INFO;
                                                 end else begin
@@ -1499,7 +1610,111 @@ module top_controller #(
                                     endcase
                                 end
                                 OP_CONV: begin
-                                    // 卷积
+                                    case(calc_step)
+                                        0: begin
+                                            // 初始化输出坐标与累加器
+                                            conv_out_row <= 0;
+                                            conv_out_col <= 0;
+                                            conv_kr <= 0;
+                                            conv_kc <= 0;
+                                            conv_acc <= 0;
+                                            conv_kernel_d <= 0;
+                                            conv_img_data_d <= 0;
+                                            calc_step <= 40;
+                                        end
+                                        40: begin // 发起一次核与图像的读
+                                            manager_rd_en <= 1;
+                                            manager_rd_id <= selected_matrix_id1;
+                                            manager_rd_h <= 3'd3;
+                                            manager_rd_w <= 3'd3;
+                                            manager_rd_row <= conv_kr;
+                                            manager_rd_col <= conv_kc;
+
+                                            conv_img_x <= conv_out_row + conv_kr; // 图像行
+                                            conv_img_y <= conv_out_col + conv_kc; // 图像列
+                                            calc_step <= 41;
+                                        end
+                                        41: begin // 保持读使能，给同步 RAM 一个完整周期
+                                            manager_rd_en <= 1;
+                                            calc_step <= 42;
+                                        end
+                                        42: begin // 关读使能，并打一拍对齐 ROM/RAM 数据
+                                            manager_rd_en <= 0;
+                                            conv_kernel_d <= manager_rd_data;
+                                            conv_img_data_d <= conv_img_data;
+                                            calc_step <= 43;
+                                        end
+                                        43: begin // 累加（使用对齐后的值）
+                                            conv_acc <= conv_acc + conv_kernel_d * conv_img_data_d;
+                                            if (conv_kc == 2) begin
+                                                conv_kc <= 0;
+                                                if (conv_kr == 2) begin
+                                                    calc_step <= 70; // 一个输出像素完成
+                                                end else begin
+                                                    conv_kr <= conv_kr + 1;
+                                                    calc_step <= 40;
+                                                end
+                                            end else begin
+                                                conv_kc <= conv_kc + 1;
+                                                calc_step <= 40;
+                                            end
+                                        end
+
+                                        // 打印卷积结果（支持最多三位数）
+                                        70: begin
+                                            tx_fifo_wr_en <= 1;
+                                            if (conv_acc >= 100) begin
+                                                tx_fifo_wr_data <= (conv_acc / 100) + 8'h30;
+                                                conv_result_tmp <= conv_acc % 100;
+                                                calc_step <= 71;
+                                            end else if (conv_acc >= 10) begin
+                                                tx_fifo_wr_data <= (conv_acc / 10) + 8'h30;
+                                                conv_result_tmp <= conv_acc % 10;
+                                                calc_step <= 72;
+                                            end else begin
+                                                tx_fifo_wr_data <= conv_acc[7:0] + 8'h30;
+                                                calc_step <= 74;
+                                            end
+                                        end
+                                        71: begin // 百位之后的十位
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= (conv_result_tmp / 10) + 8'h30;
+                                            conv_result_tmp <= conv_result_tmp % 10;
+                                            calc_step <= 72;
+                                        end
+                                        72: begin // 个位
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= conv_result_tmp + 8'h30;
+                                            calc_step <= 74;
+                                        end
+                                        74: begin // 空格
+                                            tx_fifo_wr_en <= 1;
+                                            tx_fifo_wr_data <= 8'h20;
+                                            calc_step <= 75;
+                                        end
+                                        75: begin // 行列推进
+                                            tx_fifo_wr_en <= 0;
+                                            conv_acc <= 0;
+                                            conv_kr <= 0;
+                                            conv_kc <= 0;
+                                            conv_kernel_d <= 0;
+                                            conv_img_data_d <= 0;
+                                            if (conv_out_col == CONV_OUT_W - 1) begin
+                                                tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; // 换行
+                                                conv_out_col <= 0;
+                                                if (conv_out_row == CONV_OUT_H - 1) begin
+                                                    calc_step <= 0;
+                                                    op_ui_state <= OP_SHOW_ALL_INFO;
+                                                end else begin
+                                                    conv_out_row <= conv_out_row + 1;
+                                                    calc_step <= 40;
+                                                end
+                                            end else begin
+                                                conv_out_col <= conv_out_col + 1;
+                                                calc_step <= 40;
+                                            end
+                                        end
+                                    endcase
                                 end
                                 default: begin
                                     // 啥事也别干
