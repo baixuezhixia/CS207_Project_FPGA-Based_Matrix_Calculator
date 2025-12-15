@@ -1833,6 +1833,7 @@ always @(posedge clk or negedge rst_n) begin
         if(op_ui_state == OP_READY_TO_CALC && operation_type == OP_CONV) begin
             // 开始卷积操作，清零计数器
             conv_total_cycle_cnt <= conv_total_cycle_cnt + 1;
+            conv_total_cycle_latch <= conv_total_cycle_cnt;
         end
     end
 end
