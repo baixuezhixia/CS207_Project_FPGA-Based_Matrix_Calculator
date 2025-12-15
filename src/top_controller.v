@@ -117,7 +117,9 @@ module top_controller #(
         .seg_cs(seg_cs),        // 输出数码管片�??
         .state_out(fsm_state),  // 输出当前状�?�供 top_controller 使用
         .operation_type_out(operation_type), // 输出运算类型
-        .reset_select_inputs(reset_select_inputs)
+        .reset_select_inputs(reset_select_inputs),
+        .conv_cycle_value(conv_total_cycle_latch)
+
     );
 
     // ========================================================================
@@ -215,6 +217,9 @@ module top_controller #(
     wire [7:0]  lfsr_data_out;
     wire [30:0] lfsr_state_out;
     reg  [3:0]  rand_digit;
+    
+    reg [31:0] conv_total_cycle_cnt;   // 运行中计数
+    reg [31:0] conv_total_cycle_latch; // 最终锁存，用于数码管
 
     // 2. 实例化 lfsr
     lfsr #(
@@ -1024,7 +1029,16 @@ module top_controller #(
                                 1: begin read_fifo <= 0; dim_input_step <= 2; end
                                 2: begin 
                                     matrix1_h <= fifo_out_data[2:0]; 
+                                    if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                        operand_error_trigger <= 1'b1; // 高度非法，触发操作数错误
+                                        operand_check_done <= 1'b1;
+                                        operand_check_pass <= 1'b0;
+                                        op_ui_state <= OP_SHOW_ALL_INFO; // 返回信息显示状态
+                                        dim_input_step <=0;
+                                        matrix1_h <=0;
+                                    end else begin
                                     dim_input_step <= 3; 
+                                    end
                                 end
                                 3: begin // Print 'N'
                                     tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4E; // 'N'
@@ -1152,7 +1166,18 @@ module top_controller #(
                                     10: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 1; end // >
                                     1: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 2; end end
                                     2: begin read_fifo <= 0; dim_input_step <= 3; end
-                                    3: begin matrix2_h <= fifo_out_data[2:0]; dim_input_step <= 4; end
+                                    3: begin matrix2_h <= fifo_out_data[2:0]; 
+                                    if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                        operand_error_trigger <= 1'b1; // 高度非法，触发操作数错误
+                                        operand_check_done <= 1'b1;
+                                        operand_check_pass <= 1'b0;
+                                        op_ui_state <= OP_SHOW_ALL_INFO;//重置状态 
+                                        dim_input_step <=0;
+                                        matrix2_h <=0;
+                                    end else begin
+                                    dim_input_step <= 4; 
+                                    end
+                                    end
                                     4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4E; dim_input_step <= 14; end // N
                                     14: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 5; end // >
                                     5: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 6; end end
@@ -1232,12 +1257,10 @@ module top_controller #(
                         // --- 6. Validate ---
                         OP_VALIDATE: begin
                             if(operation_type==OP_MATRIX_MUL)begin
-                                if(matrix1_h==0||matrix1_h>5||matrix1_w==0||matrix1_w>5||
-                                   matrix2_h==0||matrix2_h>5||matrix2_w==0||matrix2_w>5||
-                                   matrix1_w!=matrix2_h)begin
+                                if(matrix1_w!=matrix2_h)begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b0;
-                                       mm_row<=0; mm_col<=0; mm_k<=0; mm_acc<=0;
+                                    mm_row<=0; mm_col<=0; mm_k<=0; mm_acc<=0;
                                     operand_error_trigger<=1'b1;
                                     op_ui_state<=OP_SHOW_ALL_INFO;
                                     info_step<=0;
@@ -1258,9 +1281,7 @@ module top_controller #(
                                    end
                             end
                             else if(operation_type==OP_ADD)begin
-                                if(matrix1_h==0||matrix1_h>5||matrix1_w==0||matrix1_w>5||
-                                   matrix2_h==0||matrix2_h>5||matrix2_w==0||matrix2_w>5||
-                                   matrix1_h!=matrix2_h||matrix1_w!=matrix2_w)begin
+                                if(matrix1_h!=matrix2_h||matrix1_w!=matrix2_w)begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b0;
                                     operand_error_trigger<=1'b1;
@@ -1776,4 +1797,33 @@ always @(posedge clk or negedge rst_n) begin
         end
     end
 end
+
+always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+        conv_total_cycle_cnt   <= 0;
+        conv_total_cycle_latch <= 0;
+    end else begin
+        /* ---------- 1. 进入 OP_CONV，开始计数 ---------- */
+        if (op_ui_state == OP_CONV) begin
+            conv_total_cycle_cnt <= conv_total_cycle_cnt + 1;
+        end
+
+        /* ---------- 2. 第一次真正开始计算，清零 ---------- */
+        if (op_ui_state == OP_CONV &&
+            calc_step == 40 &&
+            conv_out_row == 0 && conv_out_col == 0 &&
+            conv_kr == 0 && conv_kc == 0) begin
+            conv_total_cycle_cnt <= 0;
+        end
+
+        /* ---------- 3. 整个输出矩阵完成，锁存 ---------- */
+        if (op_ui_state == OP_CONV &&
+            calc_step == 75 &&
+            conv_out_row == CONV_OUT_H - 1 &&
+            conv_out_col == CONV_OUT_W - 1) begin
+            conv_total_cycle_latch <= conv_total_cycle_cnt;
+        end
+    end
+end
+
 endmodule

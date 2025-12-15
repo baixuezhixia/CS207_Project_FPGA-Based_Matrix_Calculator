@@ -11,6 +11,9 @@ module CircuitFSM(
     input wire [3:0] operand_cd_cfg,     // 运算数错误倒计时配置拨码 
     input wire operand_error_trigger,    // 运算数错误触发信号
 
+    input wire [31:0] conv_cycle_value,   // 卷积总周期数（来自 top_controller）
+
+
     
     output reg error_led,                // 错误LED
     output reg [7:0] seg_data0,           // 数码管段�?? (位序: [a b c d e f g dp])
@@ -19,6 +22,7 @@ module CircuitFSM(
     output wire [3:0] state_out,           
     output wire [2:0] operation_type_out,
     output wire reset_select_inputs
+
 );
 //s0-s4按下�??1，s5s6按下�??0
 // -------------------------- ״̬���� --------------------------
@@ -132,6 +136,15 @@ always @(posedge clk or posedge rst) begin
         end
     end
 end
+
+// yyy ： 卷积计时逻辑
+
+wire [3:0] conv_cycle_tens;
+wire [3:0] conv_cycle_ones;
+
+assign conv_cycle_tens = (conv_cycle_value >= 10) ?
+                          ((conv_cycle_value / 10) % 10) : 4'd0;
+assign conv_cycle_ones = conv_cycle_value % 10;
 
 // -------------------------- 按键消抖与脉冲生成�?�辑 (低电平按�??) --------------------------
 always @(posedge clk or posedge rst) begin
@@ -252,7 +265,23 @@ always @(*) begin
                     4'd9: seg_data1 = NUM_9;
                     default: seg_data1 = CHAR_NULL; 
                 endcase
-            end else if(operand_cd_running)begin
+            end 
+            else if (state == FINISH && op_type_buffer == OP_CONV) begin
+            case (conv_cycle_tens)
+                4'd0: seg_data1 = NUM_0;
+                4'd1: seg_data1 = NUM_1;
+                4'd2: seg_data1 = NUM_2;
+                4'd3: seg_data1 = NUM_3;
+                4'd4: seg_data1 = NUM_4;
+                4'd5: seg_data1 = NUM_5;
+                4'd6: seg_data1 = NUM_6;
+                4'd7: seg_data1 = NUM_7;
+                4'd8: seg_data1 = NUM_8;
+                4'd9: seg_data1 = NUM_9;
+                default: seg_data1 = CHAR_NULL;
+            endcase
+        end
+            else if(operand_cd_running)begin
                 case (operand_cd_tens)
                     4'd0: seg_data1 = NUM_0;
                     4'd1: seg_data1 = NUM_1;
@@ -274,6 +303,7 @@ always @(*) begin
 
         3'd2: begin
             seg_cs[7]   = 1'b1;
+
             if(state == MATRIX_INPUT) begin
                 // 根据cd_ones选择对应数字段码
                 case (cd_ones)
@@ -289,7 +319,23 @@ always @(*) begin
                     4'd9: seg_data1 = NUM_9;
                     default: seg_data1 = CHAR_NULL; 
                 endcase
-            end else if(operand_cd_running)begin
+            end 
+            else     if (state == FINISH && op_type_buffer == OP_CONV) begin
+                case (conv_cycle_ones)
+                    4'd0: seg_data1 = NUM_0;
+                    4'd1: seg_data1 = NUM_1;
+                    4'd2: seg_data1 = NUM_2;
+                    4'd3: seg_data1 = NUM_3;
+                    4'd4: seg_data1 = NUM_4;
+                    4'd5: seg_data1 = NUM_5;
+                    4'd6: seg_data1 = NUM_6;
+                    4'd7: seg_data1 = NUM_7;
+                    4'd8: seg_data1 = NUM_8;
+                    4'd9: seg_data1 = NUM_9;
+                    default: seg_data1 = CHAR_NULL;
+                endcase
+            end
+            else if(operand_cd_running)begin
                 case (operand_cd_ones)
                     4'd0: seg_data1 = NUM_0;
                     4'd1: seg_data1 = NUM_1;
@@ -498,24 +544,6 @@ always @(*) begin
         ERROR_STATE: begin
             if (btn_press) next_state = MENU;
         end
-        /*
-        CALC: begin
-           
-            next_state = FINISH;
-        end
-        OPERAND_ERROR:begin
-            if(operand_check_done)begin
-                if(operand_check_pass)begin
-                    next_state =CALC;
-                end else begin
-                    next_state =OPERAND_ERROR;
-                end
-            end
-            else if(operand_cd_val == 8'd0)begin
-                next_state = OP_SELECT;
-            end
-        end
-        */
         default: next_state = IDLE;
     endcase
 end

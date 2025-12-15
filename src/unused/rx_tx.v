@@ -28,7 +28,7 @@ module rx_tx(
     input rst_n,
     input send_one,            // 发�?�按键，按下�?次发送一次数�?
     output uart_tx_work,       // UART发�?�工作状态指�?
-    output uart_rx_work,        // UART接收工作状�?�指�?
+    output uart_rx_work        // UART接收工作状�?�指�?
 );
 
     // ===== UART接收相关信号 =====
