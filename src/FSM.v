@@ -16,7 +16,8 @@ module CircuitFSM(
     output reg [7:0] seg_data1,          
     output reg [7:0] seg_cs,              // 数码管位�?? (Active High 选中)
     output wire [3:0] state_out,           
-    output wire [2:0] operation_type_out
+    output wire [2:0] operation_type_out,
+    output wire reset_select_inputs
 );
 //s0-s4按下�??1，s5s6按下�??0
 // -------------------------- ״̬���� --------------------------
@@ -113,11 +114,24 @@ wire [3:0] cd_ones;            // 倒计时个�?
 
 assign cd_tens = (countdown_val >= 8'd10) ? 4'd1 : 4'd0;
 assign cd_ones = (countdown_val >= 8'd10) ? (countdown_val - 8'd10) : countdown_val[3:0];
+//用于倒计时结束前复位输入选择
+reg reset_select_inputs_r;
+assign reset_select_inputs = reset_select_inputs_r;
 
+//倒计时结束前复位输入选择
+always @(posedge clk or posedge rst) begin
+    if (rst) begin
+        reset_select_inputs_r <= 1'b0;
+    end else begin
+        // 默认拉低
+        reset_select_inputs_r <= 1'b0;
 
-
-
-
+        // 倒计时到期从 OPERAND_ERROR 返回 OP_SELECT 的那一拍，产生一个清空脉冲
+        if (state == OPERAND_ERROR && (operand_cd_val == 8'd0) && next_state == OP_SELECT) begin
+            reset_select_inputs_r <= 1'b1;
+        end
+    end
+end
 
 // -------------------------- 按键消抖与脉冲生成�?�辑 (低电平按�??) --------------------------
 always @(posedge clk or posedge rst) begin
@@ -216,7 +230,7 @@ always @(*) begin
                 CALC:          seg_data0 = CHAR_NULL;
                 FINISH:        seg_data0 = CHAR_NULL;
                 ERROR_STATE:   seg_data0 = CHAR_E;
-                OPERAND_ERROR: seg_data0 = CHAR_E;
+                OPERAND_ERROR: seg_data0 = CHAR_NULL;
                 default:       seg_data0 = CHAR_NULL;
             endcase
         end
@@ -470,6 +484,9 @@ always @(*) begin
             if (btn_press) next_state = MENU;
         end
         OP_SELECT: begin
+            if(btn_press && op_select_stage ==1'b1 && op_sw > 3'b100)begin
+                next_state = ERROR_STATE;
+            end
             //由top_controller模块的操作数检测结果决定下一个状态
             if(operand_check_done) begin
                 if(operand_check_pass)begin
@@ -493,7 +510,7 @@ always @(*) begin
         OPERAND_ERROR:begin
             if(operand_check_done)begin
                 if(operand_check_pass)begin
-                    next_state =CALC;
+                    next_state =OP_SELECT;
                 end else begin
                     next_state =OPERAND_ERROR;
                 end

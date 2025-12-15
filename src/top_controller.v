@@ -76,7 +76,7 @@ module top_controller #(
     // [新增] 组合逻辑：直接读取 op_sw 判断是否为双操作数运算 (加法 或 矩阵乘法)
     // 这样设计非常方便，无需时钟驱动，状态变化立即可见
     wire is_binary_op;
-    assign is_binary_op = (op_sw == OP_ADD) || (op_sw == OP_MATRIX_MUL);
+    assign is_binary_op = (operation_type == OP_ADD) || (operation_type == OP_MATRIX_MUL);
 
     parameter   OP_SHOW_ALL_INFO = 4'd0,     // 2.4.2 显示所有已存矩阵信息
                 OP_WAIT_DIM_INPUT = 4'd1,    // 2.4.3.a 输入 m n
@@ -113,7 +113,8 @@ module top_controller #(
         .seg_data1(seg_data1),
         .seg_cs(seg_cs),        // 输出数码管片�??
         .state_out(fsm_state),  // 输出当前状�?�供 top_controller 使用
-        .operation_type_out(operation_type) // 输出运算类型
+        .operation_type_out(operation_type), // 输出运算类型
+        .reset_select_inputs(reset_select_inputs)
     );
 
     // ========================================================================
@@ -416,6 +417,30 @@ module top_controller #(
             force_error_reg <= 0;
             operand_check_done <= 0;
             operand_check_pass <= 0;
+            //在倒计时结束前复位输入选择
+            if(reset_select_inputs)begin
+                op_ui_state <= OP_SHOW_ALL_INFO;
+                info_step <=0;
+                dim_input_step <=0;
+                match_list_step <=0;
+                confirm_step <=0;
+                
+                matrix1_h <=0;
+                matrix1_w <=0;
+                matrix2_h <=0;
+                matrix2_w <=0;
+                selected_matrix_id1 <=0;
+                selected_matrix_id2 <=0;
+
+                calc_step <=0;
+                add_row_count <=0;
+                add_col_count <=0;
+                mm_row <=0;
+                mm_col <=0;
+                mm_k <=0;
+                mm_acc <=0;
+            end
+
 
             //加入compute_state变量，用于检测非法输入时的状态保持
             compute_state =fsm_state; 
@@ -872,6 +897,19 @@ module top_controller #(
                                 13: begin // Finish
                                     tx_fifo_wr_en <= 1;
                                     tx_fifo_wr_data <= 8'h0A; // Final newline
+                                    matrix1_h <= 0;
+                                    matrix1_w <= 0;
+                                    matrix2_h <= 0;
+                                    matrix2_w <= 0;
+                                    selected_matrix_id1 <= 0;
+                                    selected_matrix_id2 <= 0;
+                                    calc_step <= 0;
+                                    add_row_count <= 0;
+                                    add_col_count <= 0;
+                                    mm_row <= 0;
+                                    mm_col <= 0;
+                                    mm_k <= 0;
+                                    mm_acc <= 0;
                                     op_ui_state <= OP_WAIT_DIM_INPUT; // Changed from OP_READY_TO_CALC
                                     dim_input_step <= 0;
                                 end
@@ -1105,6 +1143,7 @@ module top_controller #(
                                    end else begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b1;
+                                    calc_step<=0;
                                     op_ui_state<=OP_READY_TO_CALC;
                                    end
                             end
