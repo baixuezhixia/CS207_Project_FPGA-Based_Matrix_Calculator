@@ -35,6 +35,7 @@ module top_controller #(
     reg illegal_input_seen;
     reg operand_check_pass;
     reg operand_check_done;
+    reg operand_error_trigger;
 
     // 生成低电平有效的复位信号，很多模块习惯用 rst_n
     wire rst_n;
@@ -108,6 +109,7 @@ module top_controller #(
         .operand_check_done(operand_check_done),
         .operand_check_pass(operand_check_pass),
         .operand_cd_cfg(cd_sw), // 连接倒计时拨码
+        .operand_error_trigger(operand_error_trigger), // 连接运算数错误触发信号
         .error_led(error_led),  // 输出错误 LED
         .seg_data0(seg_data0),    // 输出数码管段�??
         .seg_data1(seg_data1),
@@ -377,6 +379,7 @@ module top_controller #(
 
             force_error_reg <= 0;
             illegal_input_seen <= 0;
+            operand_error_trigger <= 0;
             operand_check_pass <= 0;
             operand_check_done <= 0;
             
@@ -415,6 +418,7 @@ module top_controller #(
             manager_rd_en <= 0;
             manager_wr_matrix_done <= 0;
             force_error_reg <= 0;
+            operand_error_trigger <= 0;
             operand_check_done <= 0;
             operand_check_pass <= 0;
             //在倒计时结束前复位输入选择
@@ -442,14 +446,10 @@ module top_controller #(
             end
 
 
-            //加入compute_state变量，用于检测非法输入时的状态保持
-            compute_state =fsm_state; 
-            if(fsm_state ==OP_SELECT || fsm_state ==OPERAND_ERROR)begin
-                compute_state =OP_SELECT;
-            end
+           
 
             // 根据主状态机 (fsm_state) 进行分支
-            case (compute_state)
+            case (fsm_state)
                 // 如果在菜单或空闲，重置子状�?�机步骤
                 IDLE, MENU: begin
                     input_step <= 0;
@@ -1139,7 +1139,16 @@ module top_controller #(
                                    matrix1_w!=matrix2_h)begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b0;
+                                    operand_error_trigger<=1'b1;
                                     op_ui_state<=OP_SHOW_ALL_INFO;
+                                    info_step<=0;
+                                    dim_input_step<=0;
+                                    match_list_step<=0;
+                                    confirm_step<=0;
+                                    matrix1_h<=0;matrix1_w<=0;
+                                    matrix2_h<=0;matrix2_w<=0;
+                                    selected_matrix_id1<=0;
+                                    selected_matrix_id2<=0;
                                    end else begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b1;
@@ -1153,16 +1162,28 @@ module top_controller #(
                                    matrix1_h!=matrix2_h||matrix1_w!=matrix2_w)begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b0;
+                                    operand_error_trigger<=1'b1;
                                     op_ui_state<=OP_SHOW_ALL_INFO;
+                                    info_step<=0;
+                                    dim_input_step<=0;
+                                    match_list_step<=0;
+                                    confirm_step<=0;
+
+                                    matrix1_h<=0;matrix1_w<=0;
+                                    matrix2_h<=0;matrix2_w<=0;
+                                    selected_matrix_id1<=0;
+                                    selected_matrix_id2<=0;
                                    end else begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b1;
+                                    calc_step<=0;
                                     op_ui_state<=OP_READY_TO_CALC;
                                    end
                             end
                             else begin
                                 operand_check_done <= 1'b1;
                                 operand_check_pass <= 1'b1;
+                                calc_step <= 0;
                                 op_ui_state <= OP_READY_TO_CALC;
                             end
                         end

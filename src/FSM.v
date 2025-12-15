@@ -9,6 +9,7 @@ module CircuitFSM(
     input wire operand_check_done,
     input wire operand_check_pass,
     input wire [3:0] operand_cd_cfg,     // 运算数错误倒计时配置拨码 
+    input wire operand_error_trigger,    // 运算数错误触发信号
 
     
     output reg error_led,                // 错误LED
@@ -27,8 +28,8 @@ parameter   IDLE        = 4'd0,
             MATRIX_GEN  = 4'd3,
             MATRIX_SHOW = 4'd4,
             OP_SELECT   = 4'd5,
-            OPERAND_ERROR=4'd6,
-            CALC        = 4'd7,
+            OPERAND_ERROR=4'd6,//未使用
+            CALC        = 4'd7,//未使用
             ERROR_STATE = 4'd8,
             FINISH      = 4'd9;
 
@@ -126,8 +127,7 @@ always @(posedge clk or posedge rst) begin
         // 默认拉低
         reset_select_inputs_r <= 1'b0;
 
-        // 倒计时到期从 OPERAND_ERROR 返回 OP_SELECT 的那一拍，产生一个清空脉冲
-        if (state == OPERAND_ERROR && (operand_cd_val == 8'd0) && next_state == OP_SELECT) begin
+         if (operand_cd_running && operand_cd_val == 8'd0) begin
             reset_select_inputs_r <= 1'b1;
         end
     end
@@ -190,7 +190,7 @@ always @(posedge clk or posedge rst) begin
     end
 end
 
-//根据current_digit的�?�，决定seg_cs和seg_data的输�?
+//---------------------------数码管轮询显示多个字符--------------------------
 always @(*) begin
     // 默认值：全灭
     seg_cs   = 8'b0000_0000;
@@ -227,10 +227,10 @@ always @(*) begin
                         end
                     end
                 end
-                CALC:          seg_data0 = CHAR_NULL;
+                CALC:          seg_data0 = CHAR_NULL;//未使用
                 FINISH:        seg_data0 = CHAR_NULL;
                 ERROR_STATE:   seg_data0 = CHAR_E;
-                OPERAND_ERROR: seg_data0 = CHAR_NULL;
+                OPERAND_ERROR: seg_data0 = CHAR_NULL;//未使用
                 default:       seg_data0 = CHAR_NULL;
             endcase
         end
@@ -252,7 +252,7 @@ always @(*) begin
                     4'd9: seg_data1 = NUM_9;
                     default: seg_data1 = CHAR_NULL; 
                 endcase
-            end else if(state == OPERAND_ERROR)begin
+            end else if(operand_cd_running)begin
                 case (operand_cd_tens)
                     4'd0: seg_data1 = NUM_0;
                     4'd1: seg_data1 = NUM_1;
@@ -289,7 +289,7 @@ always @(*) begin
                     4'd9: seg_data1 = NUM_9;
                     default: seg_data1 = CHAR_NULL; 
                 endcase
-            end else if(state == OPERAND_ERROR)begin
+            end else if(operand_cd_running)begin
                 case (operand_cd_ones)
                     4'd0: seg_data1 = NUM_0;
                     4'd1: seg_data1 = NUM_1;
@@ -327,7 +327,7 @@ always @(posedge clk or posedge rst) begin
         error_led <= 1'b0;
 
         // 在 ERROR_STATE 亮灯
-        if (state == ERROR_STATE || state == OPERAND_ERROR) begin
+        if (state == ERROR_STATE || operand_cd_running) begin
             error_led <= 1'b1;
         end
     end
@@ -356,21 +356,21 @@ always @(posedge clk or posedge rst) begin
         operand_cd_val     <= 8'd0;
         operand_cd_running <= 1'b0;
     end else begin
-        // 当从 OPRAND_SELECT 跳入 OPRAND_ERROR 的那一拍，初始化倒计时
-        if (state != OPERAND_ERROR && next_state == OPERAND_ERROR) begin
+        
+        if (operand_error_trigger) begin
             operand_cd_val     <= {4'd0, operand_cd_cfg_clamped}; // 使用拨码开关设定的倒计时
             operand_cd_running <= 1'b1;
         end
-        else if (state == OPERAND_ERROR && sec_tick && operand_cd_running) begin
+        else if (operand_cd_running && sec_tick) begin
             if (operand_cd_val != 8'd0)
                 operand_cd_val <= operand_cd_val - 1'b1;
         end
 
-        if(state==OPERAND_ERROR && operand_check_done && !operand_check_pass)begin
-            operand_cd_val <= {4'd0, operand_cd_cfg_clamped}; // 使用拨码开关设定的倒计时
+        if (operand_cd_running && operand_check_done && operand_check_pass) begin
+            operand_cd_running <= 1'b0;
         end
-        // 如果退出 OPRAND_ERROR，停止计时
-        if (state == OPERAND_ERROR && next_state != OPERAND_ERROR) begin
+        
+        if (operand_cd_running && operand_cd_val == 8'd0) begin
             operand_cd_running <= 1'b0;
         end
     end
@@ -454,6 +454,10 @@ end
 always @(*) begin
     next_state = state;
     
+    if(operand_cd_running && operand_cd_val == 8'd0) begin
+    
+        next_state = ERROR_STATE;
+    end else
     case (state)
         IDLE: begin
             next_state = MENU;
@@ -487,19 +491,6 @@ always @(*) begin
             if(btn_press && op_select_stage ==1'b1 && op_sw > 3'b100)begin
                 next_state = ERROR_STATE;
             end
-            //由top_controller模块的操作数检测结果决定下一个状态
-            if(operand_check_done) begin
-                if(operand_check_pass)begin
-                    next_state =OP_SELECT;
-                end else begin
-                    next_state =OPERAND_ERROR;
-                end
-            end
-            //否则保持在OP_SELECT状态，等待top_controller模块的检测结果
-        end
-        CALC: begin
-           
-            next_state = FINISH;
         end
         FINISH: begin
             if (btn_press) next_state = MENU;
@@ -507,10 +498,15 @@ always @(*) begin
         ERROR_STATE: begin
             if (btn_press) next_state = MENU;
         end
+        /*
+        CALC: begin
+           
+            next_state = FINISH;
+        end
         OPERAND_ERROR:begin
             if(operand_check_done)begin
                 if(operand_check_pass)begin
-                    next_state =OP_SELECT;
+                    next_state =CALC;
                 end else begin
                     next_state =OPERAND_ERROR;
                 end
@@ -519,6 +515,7 @@ always @(*) begin
                 next_state = OP_SELECT;
             end
         end
+        */
         default: next_state = IDLE;
     endcase
 end
