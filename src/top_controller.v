@@ -1022,7 +1022,16 @@ module top_controller #(
                                 1: begin read_fifo <= 0; dim_input_step <= 2; end
                                 2: begin 
                                     matrix1_h <= fifo_out_data[2:0]; 
+                                    if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                        operand_error_trigger <= 1'b1; // 高度非法，触发操作数错误
+                                        operand_check_done <= 1'b1;
+                                        operand_check_pass <= 1'b0;
+                                        op_ui_state <= OP_SHOW_ALL_INFO; // 返回信息显示状态
+                                        dim_input_step <=0;
+                                        matrix1_h <=0;
+                                    end else begin
                                     dim_input_step <= 3; 
+                                    end
                                 end
                                 3: begin // Print 'N'
                                     tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4E; // 'N'
@@ -1150,7 +1159,18 @@ module top_controller #(
                                     10: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 1; end // >
                                     1: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 2; end end
                                     2: begin read_fifo <= 0; dim_input_step <= 3; end
-                                    3: begin matrix2_h <= fifo_out_data[2:0]; dim_input_step <= 4; end
+                                    3: begin matrix2_h <= fifo_out_data[2:0]; 
+                                    if(fifo_out_data[2:0]==0||fifo_out_data[2:0]>3'd5)begin
+                                        operand_error_trigger <= 1'b1; // 高度非法，触发操作数错误
+                                        operand_check_done <= 1'b1;
+                                        operand_check_pass <= 1'b0;
+                                        op_ui_state <= OP_SHOW_ALL_INFO;//重置状态 
+                                        dim_input_step <=0;
+                                        matrix2_h <=0;
+                                    end else begin
+                                    dim_input_step <= 4; 
+                                    end
+                                    end
                                     4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4E; dim_input_step <= 14; end // N
                                     14: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 5; end // >
                                     5: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 6; end end
@@ -1230,12 +1250,10 @@ module top_controller #(
                         // --- 6. Validate ---
                         OP_VALIDATE: begin
                             if(operation_type==OP_MATRIX_MUL)begin
-                                if(matrix1_h==0||matrix1_h>5||matrix1_w==0||matrix1_w>5||
-                                   matrix2_h==0||matrix2_h>5||matrix2_w==0||matrix2_w>5||
-                                   matrix1_w!=matrix2_h)begin
+                                if(matrix1_w!=matrix2_h)begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b0;
-                                       mm_row<=0; mm_col<=0; mm_k<=0; mm_acc<=0;
+                                    mm_row<=0; mm_col<=0; mm_k<=0; mm_acc<=0;
                                     operand_error_trigger<=1'b1;
                                     op_ui_state<=OP_SHOW_ALL_INFO;
                                     info_step<=0;
@@ -1256,9 +1274,7 @@ module top_controller #(
                                    end
                             end
                             else if(operation_type==OP_ADD)begin
-                                if(matrix1_h==0||matrix1_h>5||matrix1_w==0||matrix1_w>5||
-                                   matrix2_h==0||matrix2_h>5||matrix2_w==0||matrix2_w>5||
-                                   matrix1_h!=matrix2_h||matrix1_w!=matrix2_w)begin
+                                if(matrix1_h!=matrix2_h||matrix1_w!=matrix2_w)begin
                                     operand_check_done<=1'b1;
                                     operand_check_pass<=1'b0;
                                     operand_error_trigger<=1'b1;

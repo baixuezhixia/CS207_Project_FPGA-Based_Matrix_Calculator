@@ -498,24 +498,6 @@ always @(*) begin
         ERROR_STATE: begin
             if (btn_press) next_state = MENU;
         end
-        /*
-        CALC: begin
-           
-            next_state = FINISH;
-        end
-        OPERAND_ERROR:begin
-            if(operand_check_done)begin
-                if(operand_check_pass)begin
-                    next_state =CALC;
-                end else begin
-                    next_state =OPERAND_ERROR;
-                end
-            end
-            else if(operand_cd_val == 8'd0)begin
-                next_state = OP_SELECT;
-            end
-        end
-        */
         default: next_state = IDLE;
     endcase
 end
