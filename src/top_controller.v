@@ -17,7 +17,8 @@ module top_controller #(
     input wire [2:0] op_sw,      // 运算类型拨码：用?? Calc 阶段选择加法、乘法等
     input wire [1:0] matrix_num,
     input wire clear_data,
-    input wire step_btn,         // [新增] 步骤确认按钮：用于计算流程中的确认 (防止与 confirm_btn 冲突)        
+    input wire step_btn,         // [新增] 步骤确认按钮：用于计算流程中的确认 (防止与 confirm_btn 冲突)  
+    input wire rand_sel_on,      
     input wire confirm_btn,      // 确认按钮：用于状态跳转（如从 MENU 进入功能状�?�）
     input wire [3:0] cd_sw,    // 用于设置倒计时时长的拨码开关
     output wire error_led,       // 错误指示灯：状�?�机进入 ERROR_STATE 时点�??
@@ -291,6 +292,8 @@ module top_controller #(
     reg [4:0] gen_step;   // 生成阶段的步骤计数器
     reg [7:0] calc_step; // 得大一点
 
+    reg [3:0] rand_num_sel;; // 随机数选择器
+
     reg [2:0] gen_num;
     reg [2:0] gen_num_count;
     // 输入阶段用的临时寄存�???
@@ -365,7 +368,7 @@ module top_controller #(
 
     // --- Added for Selection Flow & Timer ---
     reg [3:0] dim_input_step;
-    reg [4:0] match_list_step; // [修复] 增加位宽至 5 位，防止步骤 16+ 溢出回 0
+    reg [7:0] match_list_step; // [修复] 增加位宽至 5 位，防止步骤 16+ 溢出回 0
     reg [1:0] check_id_iter;
     reg [2:0] print_r, print_c;
     reg [1:0] selected_matrix_id1, selected_matrix_id2;
@@ -994,6 +997,23 @@ module top_controller #(
                                 end
                                 11: begin // [修复] 原来的步骤 0 改为 11 (Request height / Wait for input)
                                     tx_fifo_wr_en <= 0;
+                                    if (rand_sel_on) begin
+                                        // 如果随机选择开启，直接使用随机数，卷积强制 3x3
+                                        matrix1_h <= (operation_type == OP_CONV) ? 3'd3 : ((lfsr_data_out[2:0] % 5) + 1);
+                                        matrix1_w <= (operation_type == OP_CONV) ? 3'd3 : (((lfsr_data_out[5:3] % 5) + 1));
+                                        // 二元运算时同时生成第二个矩阵尺寸
+                                        if (operation_type == OP_ADD) begin
+                                            matrix2_h <= matrix1_h;
+                                            matrix2_w <= matrix1_w;
+                                        end else if (operation_type == OP_MATRIX_MUL) begin
+                                            matrix2_h <= matrix1_w;
+                                            matrix2_w <= ((lfsr_data_out[7:5] % 5) + 1);
+                                        end
+                                        // 直接进入匹配列表（随机模式会在列表里自动选 ID）
+                                        dim_input_step <= 0;
+                                        op_ui_state <= OP_SHOW_MATCH_LIST;
+                                        match_list_step <= 0;
+                                    end else
                                     if (!fifo_empty) begin
                                         read_fifo <= 1;
                                         dim_input_step <= 1;
@@ -1031,150 +1051,161 @@ module top_controller #(
 
                         // --- 2. Show List & Select Matrix 1 ---
                         OP_SHOW_MATCH_LIST: begin
-                            case (match_list_step)
-                                0: begin
-                                    search_height <= matrix1_h;
-                                    search_width  <= matrix1_w;
-                                    check_id_iter <= 0;
-                                    match_list_step <= 1;
-                                end
-                                1: begin // Check if ID exists
-                                    if (search_result[check_id_iter] == 1'b1) begin
-                                        tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h49; // 'I'
-                                        match_list_step <= 2;
-                                    end else begin
-                                        match_list_step <= 10; // Next ID
+                            begin
+                                case (match_list_step)
+                                    0: begin
+                                        search_height <= matrix1_h;
+                                        search_width  <= matrix1_w;
+                                        check_id_iter <= 0;
+                                        match_list_step <= 1;
                                     end
-                                end
-                                2: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h44; match_list_step <= 3; end // 'D'
-                                3: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; match_list_step <= 4; end // ' '
-                                4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= check_id_iter + 8'h30; match_list_step <= 5; end
-                                5: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3A; match_list_step <= 6; end // ':'
-                                6: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; match_list_step <= 7; end // '\n'
-                                7: begin print_r <= 0; print_c <= 0; match_list_step <= 8; end
-                                8: begin // Read Memory
-                                    manager_rd_en <= 1;
-                                    manager_rd_id <= check_id_iter;
-                                    manager_rd_h  <= search_height;
-                                    manager_rd_w  <= search_width;
-                                    manager_rd_row <= print_r;
-                                    manager_rd_col <= print_c;
-                                    match_list_step <= 12;
-                                end
-                                12: begin manager_rd_en <= 0; match_list_step <= 9; end
-                                9: begin // Print Data
-                                    tx_fifo_wr_en <= 1;
-                                    if (manager_rd_data < 10) tx_fifo_wr_data <= manager_rd_data + 8'h30;
-                                    else tx_fifo_wr_data <= 8'h41 + (manager_rd_data - 10);
-                                    match_list_step <= 13;
-                                end
-                                13: begin // Loop
-                                    tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20;
-                                    if (print_c == search_width - 1) begin
-                                        tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A;
-                                        print_c <= 0;
-                                        if (print_r == search_height - 1) match_list_step <= 10;
-                                        else begin print_r <= print_r + 1; match_list_step <= 8; end
-                                    end else begin
-                                        print_c <= print_c + 1; match_list_step <= 8;
-                                    end
-                                end
-                                10: begin // Next ID
-                                    tx_fifo_wr_en <= 0;
-                                    if (check_id_iter == 3) match_list_step <= 15;
-                                    else begin check_id_iter <= check_id_iter + 1; match_list_step <= 1; end
-                                end
-                                15: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h53; match_list_step <= 16; end // S
-                                16: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h45; match_list_step <= 17; end // E
-                                17: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4C; match_list_step <= 18; end // L
-                                18: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; match_list_step <= 19; end // >
-                                19: begin
-                                    tx_fifo_wr_en <= 0;
-                                    if (!fifo_empty) begin read_fifo <= 1; match_list_step <= 20; end
-                                end
-                                20: begin read_fifo <= 0; match_list_step <= 21; end
-                                21: begin
-                                    if (fifo_out_data <= 3 && search_result[fifo_out_data[1:0]] == 1'b1) begin
-                                        selected_matrix_id1 <= fifo_out_data[1:0];
-                                        
-                                        // [修改] 使用新的组合逻辑信号 is_binary_op 来决定流程
-                                        // 如果是双操作数运算 (Add/Mul)，去输入第二个矩阵尺寸
-                                        // 否则 (Transpose/Scalar)，直接去确认
-                                        if (is_binary_op) begin
-                                            op_ui_state <= OP_WAIT_DIM_INPUT2;
-                                            dim_input_step <= 0;
+                                    1: begin // Check if ID exists
+                                        if (search_result[check_id_iter] == 1'b1) begin
+                                            tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h49; // 'I'
+                                            match_list_step <= 2;
                                         end else begin
-                                            op_ui_state <= OP_CONFIRMATION;
-                                            confirm_step <= 0;
+                                            match_list_step <= 10; // Next ID
                                         end
-                                        // match_list_step <= 0; // [修复] 移除此行，防止状态切换未生效时导致列表重印循环
-                                    end else begin
-                                        match_list_step <= 15; // Retry
                                     end
-                                end
-                            endcase
+                                    2: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h44; match_list_step <= 3; end // 'D'
+                                    3: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; match_list_step <= 4; end // ' '
+                                    4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= check_id_iter + 8'h30; match_list_step <= 5; end
+                                    5: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3A; match_list_step <= 6; end // ':'
+                                    6: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; match_list_step <= 7; end // '\n'
+                                    7: begin print_r <= 0; print_c <= 0; match_list_step <= 8; end
+                                    8: begin // Read Memory
+                                        manager_rd_en <= 1;
+                                        manager_rd_id <= check_id_iter;
+                                        manager_rd_h  <= search_height;
+                                        manager_rd_w  <= search_width;
+                                        manager_rd_row <= print_r;
+                                        manager_rd_col <= print_c;
+                                        match_list_step <= 12;
+                                    end
+                                    12: begin manager_rd_en <= 0; match_list_step <= 9; end
+                                    9: begin // Print Data
+                                        tx_fifo_wr_en <= 1;
+                                        if (manager_rd_data < 10) tx_fifo_wr_data <= manager_rd_data + 8'h30;
+                                        else tx_fifo_wr_data <= 8'h41 + (manager_rd_data - 10);
+                                        match_list_step <= 13;
+                                    end
+                                    13: begin // Loop
+                                        tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20;
+                                        if (print_c == search_width - 1) begin
+                                            tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A;
+                                            print_c <= 0;
+                                            if (print_r == search_height - 1) match_list_step <= 10;
+                                            else begin print_r <= print_r + 1; match_list_step <= 8; end
+                                        end else begin
+                                            print_c <= print_c + 1; match_list_step <= 8;
+                                        end
+                                    end
+                                    10: begin // Next ID
+                                        tx_fifo_wr_en <= 0;
+                                        if (check_id_iter == 3) match_list_step <= 15;
+                                        else begin check_id_iter <= check_id_iter + 1; match_list_step <= 1; end
+                                    end
+                                    15: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h53; match_list_step <= 16; end // S
+                                    16: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h45; match_list_step <= 17; end // E
+                                    17: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4C; match_list_step <= 18; end // L
+                                    18: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; match_list_step <= 19; end // >
+                                    19: begin
+                                        tx_fifo_wr_en <= 0;
+                                        if (!fifo_empty) begin read_fifo <= 1; match_list_step <= 20; end
+                                    end
+                                    20: begin read_fifo <= 0; match_list_step <= 21; end
+                                    21: begin
+                                        if (fifo_out_data <= 3 && search_result[fifo_out_data[1:0]] == 1'b1) begin
+                                            selected_matrix_id1 <= fifo_out_data[1:0];
+                                            
+                                            // [修改] 使用新的组合逻辑信号 is_binary_op 来决定流程
+                                            // 如果是双操作数运算 (Add/Mul)，去输入第二个矩阵尺寸
+                                            // 否则 (Transpose/Scalar)，直接去确认
+                                            if (is_binary_op) begin
+                                                op_ui_state <= OP_WAIT_DIM_INPUT2;
+                                                dim_input_step <= 0;
+                                            end else begin
+                                                op_ui_state <= OP_CONFIRMATION;
+                                                confirm_step <= 0;
+                                            end
+                                            // match_list_step <= 0; // [修复] 移除此行，防止状态切换未生效时导致列表重印循环
+                                        end else begin
+                                            match_list_step <= 15; // Retry
+                                        end
+                                    end
+                                endcase
+                            end
                         end
 
                         // --- 3. Input Dimensions for Matrix 2 (Binary Ops) ---
                         OP_WAIT_DIM_INPUT2: begin
-                            case(dim_input_step)
-                                0: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4D; dim_input_step <= 10; end // M
-                                10: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 1; end // >
-                                1: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 2; end end
-                                2: begin read_fifo <= 0; dim_input_step <= 3; end
-                                3: begin matrix2_h <= fifo_out_data[2:0]; dim_input_step <= 4; end
-                                4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4E; dim_input_step <= 14; end // N
-                                14: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 5; end // >
-                                5: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 6; end end
-                                6: begin read_fifo <= 0; dim_input_step <= 7; end
-                                7: begin 
-                                    matrix2_w <= fifo_out_data[2:0]; 
-                                    dim_input_step <= 0;
-                                    op_ui_state <= OP_SHOW_MATCH_LIST2;
-                                    match_list_step <= 0;
-                                end
-                            endcase
+                            if (rand_sel_on) begin
+                                // 已在随机模式下生成过 matrix2 尺寸，直接去列表 2
+                                op_ui_state <= OP_SHOW_MATCH_LIST2;
+                                match_list_step <= 0;
+                                dim_input_step <= 0;
+                            end else begin
+                                case(dim_input_step)
+                                    0: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4D; dim_input_step <= 10; end // M
+                                    10: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 1; end // >
+                                    1: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 2; end end
+                                    2: begin read_fifo <= 0; dim_input_step <= 3; end
+                                    3: begin matrix2_h <= fifo_out_data[2:0]; dim_input_step <= 4; end
+                                    4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4E; dim_input_step <= 14; end // N
+                                    14: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; dim_input_step <= 5; end // >
+                                    5: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; dim_input_step <= 6; end end
+                                    6: begin read_fifo <= 0; dim_input_step <= 7; end
+                                    7: begin 
+                                        matrix2_w <= fifo_out_data[2:0]; 
+                                        dim_input_step <= 0;
+                                        op_ui_state <= OP_SHOW_MATCH_LIST2;
+                                        match_list_step <= 0;
+                                    end
+                                endcase
+                            end
                         end
 
                         // --- 4. Show List & Select Matrix 2 ---
                         OP_SHOW_MATCH_LIST2: begin
-                            // Reuse logic structure, just different storage
-                            case (match_list_step)
-                                0: begin
-                                    search_height <= matrix2_h;
-                                    search_width  <= matrix2_w;
-                                    check_id_iter <= 0;
-                                    match_list_step <= 1;
-                                end
-                                1: begin if (search_result[check_id_iter] == 1'b1) begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h49; match_list_step <= 2; end else match_list_step <= 10; end
-                                2: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h44; match_list_step <= 3; end
-                                3: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; match_list_step <= 4; end
-                                4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= check_id_iter + 8'h30; match_list_step <= 5; end
-                                5: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3A; match_list_step <= 6; end
-                                6: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; match_list_step <= 7; end
-                                7: begin print_r <= 0; print_c <= 0; match_list_step <= 8; end
-                                8: begin manager_rd_en <= 1; manager_rd_id <= check_id_iter; manager_rd_h <= search_height; manager_rd_w <= search_width; manager_rd_row <= print_r; manager_rd_col <= print_c; match_list_step <= 12; end
-                                12: begin manager_rd_en <= 0; match_list_step <= 9; end
-                                9: begin tx_fifo_wr_en <= 1; if (manager_rd_data < 10) tx_fifo_wr_data <= manager_rd_data + 8'h30; else tx_fifo_wr_data <= 8'h41 + (manager_rd_data - 10); match_list_step <= 13; end
-                                13: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; if (print_c == search_width - 1) begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; print_c <= 0; if (print_r == search_height - 1) match_list_step <= 10; else begin print_r <= print_r + 1; match_list_step <= 8; end end else begin print_c <= print_c + 1; match_list_step <= 8; end end
-                                10: begin tx_fifo_wr_en <= 0; if (check_id_iter == 3) match_list_step <= 15; else begin check_id_iter <= check_id_iter + 1; match_list_step <= 1; end end
-                                15: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h53; match_list_step <= 16; end
-                                16: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h45; match_list_step <= 17; end
-                                17: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4C; match_list_step <= 18; end
-                                18: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; match_list_step <= 19; end
-                                19: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; match_list_step <= 20; end end
-                                20: begin read_fifo <= 0; match_list_step <= 21; end
-                                21: begin
-                                    if (fifo_out_data <= 3 && search_result[fifo_out_data[1:0]] == 1'b1) begin
-                                        selected_matrix_id2 <= fifo_out_data[1:0];
-                                        op_ui_state <= OP_CONFIRMATION;
-                                        confirm_step <= 0;
-                                        // match_list_step <= 0; // [修复] 移除此行
-                                    end else begin
-                                        match_list_step <= 15;
+                            begin
+                                // Reuse logic structure, just different storage
+                                case (match_list_step)
+                                    0: begin
+                                        search_height <= matrix2_h;
+                                        search_width  <= matrix2_w;
+                                        check_id_iter <= 0;
+                                        match_list_step <= 1;
                                     end
-                                end
-                            endcase
+                                    1: begin if (search_result[check_id_iter] == 1'b1) begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h49; match_list_step <= 2; end else match_list_step <= 10; end
+                                    2: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h44; match_list_step <= 3; end
+                                    3: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; match_list_step <= 4; end
+                                    4: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= check_id_iter + 8'h30; match_list_step <= 5; end
+                                    5: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3A; match_list_step <= 6; end
+                                    6: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; match_list_step <= 7; end
+                                    7: begin print_r <= 0; print_c <= 0; match_list_step <= 8; end
+                                    8: begin manager_rd_en <= 1; manager_rd_id <= check_id_iter; manager_rd_h <= search_height; manager_rd_w <= search_width; manager_rd_row <= print_r; manager_rd_col <= print_c; match_list_step <= 12; end
+                                    12: begin manager_rd_en <= 0; match_list_step <= 9; end
+                                    9: begin tx_fifo_wr_en <= 1; if (manager_rd_data < 10) tx_fifo_wr_data <= manager_rd_data + 8'h30; else tx_fifo_wr_data <= 8'h41 + (manager_rd_data - 10); match_list_step <= 13; end
+                                    13: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h20; if (print_c == search_width - 1) begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h0A; print_c <= 0; if (print_r == search_height - 1) match_list_step <= 10; else begin print_r <= print_r + 1; match_list_step <= 8; end end else begin print_c <= print_c + 1; match_list_step <= 8; end end
+                                    10: begin tx_fifo_wr_en <= 0; if (check_id_iter == 3) match_list_step <= 15; else begin check_id_iter <= check_id_iter + 1; match_list_step <= 1; end end
+                                    15: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h53; match_list_step <= 16; end
+                                    16: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h45; match_list_step <= 17; end
+                                    17: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h4C; match_list_step <= 18; end
+                                    18: begin tx_fifo_wr_en <= 1; tx_fifo_wr_data <= 8'h3E; match_list_step <= 19; end
+                                    19: begin tx_fifo_wr_en <= 0; if (!fifo_empty) begin read_fifo <= 1; match_list_step <= 20; end end
+                                    20: begin read_fifo <= 0; match_list_step <= 21; end
+                                    21: begin
+                                        if (fifo_out_data <= 3 && search_result[fifo_out_data[1:0]] == 1'b1) begin
+                                            selected_matrix_id2 <= fifo_out_data[1:0];
+                                            op_ui_state <= OP_CONFIRMATION;
+                                            confirm_step <= 0;
+                                            // match_list_step <= 0; // [修复] 移除此行
+                                        end else begin
+                                            match_list_step <= 15;
+                                        end
+                                    end
+                                endcase
+                            end
                         end
 
                         // --- 5. Confirmation ---

@@ -10,6 +10,7 @@ set_property -dict {PACKAGE_PIN N4 IOSTANDARD LVCMOS33} [get_ports func_sw[1]]
 
 set_property -dict {PACKAGE_PIN R11 IOSTANDARD LVCMOS33 } [get_ports confirm_btn]
 set_property -dict {PACKAGE_PIN V1 IOSTANDARD LVCMOS33 } [get_ports step_btn]
+set_property -dict {PACKAGE_PIN T5 IOSTANDARD LVCMOS33 } [get_ports rand_sel_on]
 
 set_property -dict {PACKAGE_PIN M4 IOSTANDARD LVCMOS33 } [get_ports op_sw[0]]
 set_property -dict {PACKAGE_PIN R2 IOSTANDARD LVCMOS33 } [get_ports op_sw[1]]
