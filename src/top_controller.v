@@ -636,6 +636,7 @@ module top_controller #(
                         0: begin 
                             manager_wr_en <= 0; // 确保写使能初始为0
                             gen_num <= 0;
+                            gen_num_count <= 0;
                             if (!fifo_empty) begin
                                 read_fifo <= 1; // 1. 请求
                                 gen_step <= 1;
@@ -1002,11 +1003,12 @@ module top_controller #(
                                         matrix1_h <= (operation_type == OP_CONV) ? 3'd3 : ((lfsr_data_out[2:0] % 5) + 1);
                                         matrix1_w <= (operation_type == OP_CONV) ? 3'd3 : (((lfsr_data_out[5:3] % 5) + 1));
                                         // 二元运算时同时生成第二个矩阵尺寸
+                                        // [修复] 使用表达式直接赋值，避免非阻塞赋值导致的旧值引用问题
                                         if (operation_type == OP_ADD) begin
-                                            matrix2_h <= matrix1_h;
-                                            matrix2_w <= matrix1_w;
+                                            matrix2_h <= (operation_type == OP_CONV) ? 3'd3 : ((lfsr_data_out[2:0] % 5) + 1);
+                                            matrix2_w <= (operation_type == OP_CONV) ? 3'd3 : (((lfsr_data_out[5:3] % 5) + 1));
                                         end else if (operation_type == OP_MATRIX_MUL) begin
-                                            matrix2_h <= matrix1_w;
+                                            matrix2_h <= (operation_type == OP_CONV) ? 3'd3 : (((lfsr_data_out[5:3] % 5) + 1)); // matrix1_w
                                             matrix2_w <= ((lfsr_data_out[7:5] % 5) + 1);
                                         end
                                         // 直接进入匹配列表（随机模式会在列表里自动选 ID）
