@@ -1161,7 +1161,7 @@ module top_controller #(
                                             end
                                             // match_list_step <= 0; // [修复] 移除此行，防止状态切换未生效时导致列表重印循环
                                         end else begin
-                                            match_list_step <= 15; // Retry
+                                            force_error_reg <= 1'b1; // 选择了不存在的矩阵 ID，进入 ERROR_STATE
                                         end
                                     end
                                 endcase
@@ -1243,7 +1243,7 @@ module top_controller #(
                                             confirm_step <= 0;
                                             // match_list_step <= 0; // [修复] 移除此行
                                         end else begin
-                                            match_list_step <= 15;
+                                            force_error_reg <= 1'b1; // 选择了不存在的矩阵 ID，进入 ERROR_STATE
                                         end
                                     end
                                 endcase
